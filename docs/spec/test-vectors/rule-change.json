@@ -1,0 +1,381 @@
+{
+  "description": "规则修改(收紧立即生效、放宽走冷静期)一致性测试向量,格式与匹配语义见 README.md",
+  "baseRule": {
+    "id": "r1",
+    "name": "短视频",
+    "targets": ["web:youtube.com"],
+    "enabled": true,
+    "mode": "ask",
+    "defaultDurationMin": 15,
+    "durationOptionsMin": [5, 10, 15, 30],
+    "lockoutMin": 30,
+    "checkInIntervalMin": 15,
+    "graceLeaveSec": 60,
+    "maxNotDoneCount": 3,
+    "strictness": "friction",
+    "deviceId": "dev-a",
+    "schemaVersion": 1,
+    "updatedAt": 0,
+    "deleted": false
+  },
+  "baseSettings": {
+    "cooldownMin": 10,
+    "notificationsEnabled": true,
+    "deviceId": "dev-a",
+    "schemaVersion": 1,
+    "updatedAt": 0,
+    "deleted": false
+  },
+  "cases": [
+    {
+      "name": "新建规则直接生效",
+      "current": null,
+      "draft": { "name": "资讯", "targets": ["web:zhihu.com"] },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-b", "cooldownMin": 10 },
+      "expect": { "rule": { "name": "资讯", "targets": ["web:zhihu.com"], "pendingChange": null, "updatedAt": 1000, "deviceId": "dev-b" } }
+    },
+    {
+      "name": "收紧立即生效: 锁定期变长",
+      "current": {},
+      "draft": { "lockoutMin": 60 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-b", "cooldownMin": 10 },
+      "expect": { "rule": { "lockoutMin": 60, "pendingChange": null, "updatedAt": 1000, "deviceId": "dev-b" } }
+    },
+    {
+      "name": "放宽进入冷静期: 锁定期变短",
+      "current": {},
+      "draft": { "lockoutMin": 10 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-b", "cooldownMin": 10 },
+      "expect": { "rule": { "lockoutMin": 30, "pendingChange": { "patch": { "lockoutMin": 10 }, "effectiveAt": 601000 }, "updatedAt": 1000 } }
+    },
+    {
+      "name": "收紧与放宽混合: 收紧的立即生效,放宽的等待",
+      "current": {},
+      "draft": { "lockoutMin": 60, "graceLeaveSec": 120 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "lockoutMin": 60, "graceLeaveSec": 60, "pendingChange": { "patch": { "graceLeaveSec": 120 }, "effectiveAt": 601000 } } }
+    },
+    {
+      "name": "冷静期为 0 时放宽立即生效",
+      "current": {},
+      "draft": { "lockoutMin": 10, "enabled": false },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 0 },
+      "expect": { "rule": { "lockoutMin": 10, "enabled": false, "pendingChange": null } }
+    },
+    {
+      "name": "待生效内容不变时沿用原生效时间",
+      "current": { "pendingChange": { "patch": { "lockoutMin": 10 }, "effectiveAt": 601000 } },
+      "draft": { "lockoutMin": 10 },
+      "now": 5000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "lockoutMin": 30, "pendingChange": { "patch": { "lockoutMin": 10 }, "effectiveAt": 601000 } } }
+    },
+    {
+      "name": "待生效内容变化时重新计时",
+      "current": { "pendingChange": { "patch": { "lockoutMin": 10 }, "effectiveAt": 601000 } },
+      "draft": { "lockoutMin": 5 },
+      "now": 5000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "lockoutMin": 30, "pendingChange": { "patch": { "lockoutMin": 5 }, "effectiveAt": 605000 } } }
+    },
+    {
+      "name": "把待生效字段改回原值即取消",
+      "current": { "pendingChange": { "patch": { "lockoutMin": 10 }, "effectiveAt": 601000 } },
+      "draft": { "lockoutMin": 30 },
+      "now": 5000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "lockoutMin": 30, "pendingChange": null } }
+    },
+    {
+      "name": "添加目标立即生效",
+      "current": { "targets": ["web:youtube.com"] },
+      "draft": { "targets": ["web:youtube.com", "web:bilibili.com"] },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "targets": ["web:youtube.com", "web:bilibili.com"], "pendingChange": null } }
+    },
+    {
+      "name": "删除目标进入冷静期",
+      "current": { "targets": ["web:youtube.com", "web:bilibili.com"] },
+      "draft": { "targets": ["web:youtube.com"] },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": {
+        "rule": {
+          "targets": ["web:youtube.com", "web:bilibili.com"],
+          "pendingChange": { "patch": { "targets": ["web:youtube.com"] }, "effectiveAt": 601000 }
+        }
+      }
+    },
+    {
+      "name": "同时添加和删除目标: 添加立即生效,删除等待",
+      "current": { "targets": ["web:youtube.com", "web:bilibili.com"] },
+      "draft": { "targets": ["web:youtube.com", "web:weibo.com"] },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": {
+        "rule": {
+          "targets": ["web:youtube.com", "web:bilibili.com", "web:weibo.com"],
+          "pendingChange": { "patch": { "targets": ["web:youtube.com", "web:weibo.com"] }, "effectiveAt": 601000 }
+        }
+      }
+    },
+    {
+      "name": "把待删除的目标加回来即取消删除",
+      "current": {
+        "targets": ["web:youtube.com", "web:bilibili.com"],
+        "pendingChange": { "patch": { "targets": ["web:youtube.com"] }, "effectiveAt": 601000 }
+      },
+      "draft": { "targets": ["web:youtube.com", "web:bilibili.com"] },
+      "now": 5000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "targets": ["web:youtube.com", "web:bilibili.com"], "pendingChange": null } }
+    },
+    {
+      "name": "模式 time 改 goal 是放宽",
+      "current": { "mode": "time" },
+      "draft": { "mode": "goal" },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "mode": "time", "pendingChange": { "patch": { "mode": "goal" }, "effectiveAt": 601000 } } }
+    },
+    {
+      "name": "模式 goal 改 time 是收紧",
+      "current": { "mode": "goal" },
+      "draft": { "mode": "time" },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "mode": "time", "pendingChange": null } }
+    },
+    {
+      "name": "模式 ask 改 time 是收紧",
+      "current": { "mode": "ask" },
+      "draft": { "mode": "time" },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "mode": "time", "pendingChange": null } }
+    },
+    {
+      "name": "模式 ask 与 goal 互换是中性",
+      "current": { "mode": "ask" },
+      "draft": { "mode": "goal" },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "mode": "goal", "pendingChange": null } }
+    },
+    {
+      "name": "模式 time 改 ask 是放宽",
+      "current": { "mode": "time" },
+      "draft": { "mode": "ask" },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "mode": "time", "pendingChange": { "patch": { "mode": "ask" }, "effectiveAt": 601000 } } }
+    },
+    {
+      "name": "禁用规则是放宽",
+      "current": {},
+      "draft": { "enabled": false },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "enabled": true, "pendingChange": { "patch": { "enabled": false }, "effectiveAt": 601000 } } }
+    },
+    {
+      "name": "启用规则是收紧",
+      "current": { "enabled": false },
+      "draft": { "enabled": true },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "enabled": true, "pendingChange": null } }
+    },
+    {
+      "name": "删除规则是放宽",
+      "current": {},
+      "draft": { "deleted": true },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "deleted": false, "pendingChange": { "patch": { "deleted": true }, "effectiveAt": 601000 } } }
+    },
+    {
+      "name": "时长档位缩小是收紧",
+      "current": {},
+      "draft": { "durationOptionsMin": [5, 10] },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "durationOptionsMin": [5, 10], "pendingChange": null } }
+    },
+    {
+      "name": "时长档位上限变大是放宽",
+      "current": {},
+      "draft": { "durationOptionsMin": [5, 10, 15, 30, 60] },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": {
+        "rule": {
+          "durationOptionsMin": [5, 10, 15, 30],
+          "pendingChange": { "patch": { "durationOptionsMin": [5, 10, 15, 30, 60] }, "effectiveAt": 601000 }
+        }
+      }
+    },
+    {
+      "name": "时长档位只是换了顺序视为没有变化",
+      "current": {},
+      "draft": { "durationOptionsMin": [30, 15, 10, 5] },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "durationOptionsMin": [5, 10, 15, 30], "pendingChange": null } }
+    },
+    {
+      "name": "时长档位上限不变但内容变化是中性",
+      "current": {},
+      "draft": { "durationOptionsMin": [10, 15, 20, 30] },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "durationOptionsMin": [10, 15, 20, 30], "pendingChange": null } }
+    },
+    {
+      "name": "绕过强度变松是放宽,变紧是收紧",
+      "current": {},
+      "draft": { "strictness": "relaxed" },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "strictness": "friction", "pendingChange": { "patch": { "strictness": "relaxed" }, "effectiveAt": 601000 } } }
+    },
+    {
+      "name": "绕过强度变紧立即生效",
+      "current": {},
+      "draft": { "strictness": "none" },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "strictness": "none", "pendingChange": null } }
+    },
+    {
+      "name": "询问间隔上限变大是放宽,变小是收紧",
+      "current": {},
+      "draft": { "checkInIntervalMin": 30 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "checkInIntervalMin": 15, "pendingChange": { "patch": { "checkInIntervalMin": 30 }, "effectiveAt": 601000 } } }
+    },
+    {
+      "name": "询问间隔上限变小立即生效",
+      "current": {},
+      "draft": { "checkInIntervalMin": 5 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "checkInIntervalMin": 5, "pendingChange": null } }
+    },
+    {
+      "name": "还没完成次数上限变大是放宽",
+      "current": {},
+      "draft": { "maxNotDoneCount": 5 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "maxNotDoneCount": 3, "pendingChange": { "patch": { "maxNotDoneCount": 5 }, "effectiveAt": 601000 } } }
+    },
+    {
+      "name": "宽限秒数变小立即生效",
+      "current": {},
+      "draft": { "graceLeaveSec": 30 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "graceLeaveSec": 30, "pendingChange": null } }
+    },
+    {
+      "name": "改名称和默认时长是中性,立即生效",
+      "current": {},
+      "draft": { "name": "新名字", "defaultDurationMin": 30 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": { "rule": { "name": "新名字", "defaultDurationMin": 30, "pendingChange": null } }
+    }
+  ],
+  "dueCases": [
+    {
+      "name": "未到生效时间保持不变",
+      "rule": { "pendingChange": { "patch": { "lockoutMin": 10 }, "effectiveAt": 601000 } },
+      "now": 600999,
+      "expect": { "lockoutMin": 30, "pendingChange": { "patch": { "lockoutMin": 10 }, "effectiveAt": 601000 } }
+    },
+    {
+      "name": "到点应用并清除待生效",
+      "rule": { "pendingChange": { "patch": { "lockoutMin": 10, "enabled": false }, "effectiveAt": 601000 } },
+      "now": 601000,
+      "expect": { "lockoutMin": 10, "enabled": false, "pendingChange": null, "updatedAt": 601000 }
+    },
+    {
+      "name": "待删除的目标到点生效",
+      "rule": { "targets": ["web:youtube.com", "web:bilibili.com"], "pendingChange": { "patch": { "targets": ["web:youtube.com"] }, "effectiveAt": 601000 } },
+      "now": 700000,
+      "expect": { "targets": ["web:youtube.com"], "pendingChange": null }
+    }
+  ],
+  "viewCases": [
+    {
+      "name": "有待生效改动时,视图叠加补丁",
+      "rule": { "pendingChange": { "patch": { "lockoutMin": 10 }, "effectiveAt": 601000 } },
+      "expect": { "lockoutMin": 10 }
+    },
+    { "name": "没有待生效改动时视图等于规则", "rule": {}, "expect": { "lockoutMin": 30 } }
+  ],
+  "settingsCases": [
+    {
+      "name": "冷静期缩短进入待生效,用旧冷静期等待",
+      "current": {},
+      "draft": { "cooldownMin": 5 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-b" },
+      "expect": { "cooldownMin": 10, "pendingCooldown": { "value": 5, "effectiveAt": 601000 }, "updatedAt": 1000, "deviceId": "dev-b" }
+    },
+    {
+      "name": "冷静期变长立即生效并取消待生效",
+      "current": { "pendingCooldown": { "value": 5, "effectiveAt": 601000 } },
+      "draft": { "cooldownMin": 20 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a" },
+      "expect": { "cooldownMin": 20, "pendingCooldown": null }
+    },
+    {
+      "name": "冷静期改回当前值取消待生效",
+      "current": { "pendingCooldown": { "value": 5, "effectiveAt": 601000 } },
+      "draft": { "cooldownMin": 10 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a" },
+      "expect": { "cooldownMin": 10, "pendingCooldown": null }
+    },
+    {
+      "name": "冷静期为 0 且未修改时保持不变",
+      "current": { "cooldownMin": 0 },
+      "draft": { "cooldownMin": 0 },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a" },
+      "expect": { "cooldownMin": 0, "pendingCooldown": null }
+    },
+    {
+      "name": "通知开关任意方向立即生效",
+      "current": {},
+      "draft": { "notificationsEnabled": false },
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a" },
+      "expect": { "notificationsEnabled": false, "cooldownMin": 10, "pendingCooldown": null }
+    }
+  ],
+  "settingsDueCases": [
+    {
+      "name": "冷静期缩短到点生效",
+      "settings": { "pendingCooldown": { "value": 5, "effectiveAt": 601000 } },
+      "now": 601000,
+      "expect": { "cooldownMin": 5, "pendingCooldown": null }
+    },
+    {
+      "name": "冷静期缩短未到点保持不变",
+      "settings": { "pendingCooldown": { "value": 5, "effectiveAt": 601000 } },
+      "now": 600999,
+      "expect": { "cooldownMin": 10, "pendingCooldown": { "value": 5, "effectiveAt": 601000 } }
+    }
+  ]
+}

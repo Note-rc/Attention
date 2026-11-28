@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- 仅调试版:端到端测试用的快进时间、预置规则、清空数据 -->
+        <receiver
+            android:name="app.focusgate.debug.DebugReceiver"
+            android:exported="true" />
+    </application>
+</manifest>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">守门人</string>
+    <string name="accessibility_label">守门人</string>
+    <string name="accessibility_description">仅用于判断当前打开的是哪个应用,以便在你指定的应用打开时弹出守门页、到期时拦截。不会读取屏幕内容,也不会上传任何数据。</string>
+    <string name="channel_checkin">目标询问</string>
+    <string name="channel_keepalive">后台运行</string>
+</resources>

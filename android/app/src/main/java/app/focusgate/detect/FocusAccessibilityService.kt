@@ -1,0 +1,77 @@
+package app.focusgate.detect
+
+import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.view.accessibility.AccessibilityEvent
+import app.focusgate.Graph
+import app.focusgate.engine.AppClock
+import app.focusgate.overlay.OverlayController
+import app.focusgate.service.KeepAliveService
+import app.focusgate.ui.MainActivity
+
+/**
+ * 前台应用检测 + 浮层宿主。
+ * 只订阅窗口切换事件,不读取任何窗口内容;浮层用无障碍覆盖窗口,不需要“显示在其他应用上层”权限。
+ */
+class FocusAccessibilityService : AccessibilityService() {
+    private var overlay: OverlayController? = null
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        instance = this
+        AccessibilityForegroundDetector.setAvailable(true)
+        overlay = OverlayController(this, Graph.engine, AppClock, Graph.protectedPackages, Graph.scope).also { it.start() }
+        KeepAliveService.start(this)
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        val cls = event.className?.toString()
+        if (isTransient(pkg, cls)) return
+        AccessibilityForegroundDetector.emit(ForegroundEvent(pkg, cls, AppClock.now()))
+    }
+
+    override fun onInterrupt() = Unit
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        teardown()
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        teardown()
+        super.onDestroy()
+    }
+
+    private fun teardown() {
+        if (instance === this) instance = null
+        AccessibilityForegroundDetector.setAvailable(false)
+        overlay?.stop()
+        overlay = null
+    }
+
+    /**
+     * 输入法、系统界面(通知栏、音量条)和本应用自己的守门页、拦截页、浮层只是盖在应用上方的临时窗口,
+     * 不代表用户切换了应用,必须忽略,否则弹出键盘或下拉通知栏就会被当成“离开”。
+     */
+    private fun isTransient(pkg: String, cls: String?): Boolean {
+        if (pkg == packageName) return cls != MainActivity::class.java.name
+        if (pkg == "android" || pkg == "com.android.systemui") return true
+        return pkg in Graph.protectedPackages.inputMethodPackages()
+    }
+
+    companion object {
+        /** 当前已连接的服务实例,用于执行全局动作(回到桌面) */
+        @Volatile
+        var instance: FocusAccessibilityService? = null
+            private set
+
+        /** 当前浮层的描述(调试用),服务未连接时为空 */
+        suspend fun describeOverlay(): String? = instance?.overlay?.describe()
+
+        /** 回到桌面,服务未连接时返回 false */
+        fun goHome(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_HOME) ?: false
+    }
+}
+

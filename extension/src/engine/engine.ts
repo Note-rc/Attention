@@ -1,0 +1,575 @@
+import { DAY_MS, EMERGENCY_LIMIT_PER_DAY, GOAL_MIN_LENGTH } from '@/core/constants'
+import { allowedCheckInOptions, localDayKey, nextWakeAt, phaseOf, step, usedMs } from '@/core/fsm'
+import { mergeRules, mergeSessions, mergeSettings } from '@/core/merge'
+import {
+  applyDuePending,
+  applyDueSettings,
+  deepEqual,
+  planRuleEdit,
+  planSettingsEdit,
+} from '@/core/ruleChange'
+import type {
+  CheckInAnswer,
+  FsmEffect,
+  FsmEvent,
+  FsmResult,
+  GuardRule,
+  Session,
+  Settings,
+} from '@/core/types'
+import { isActiveRule, resolveRuleForUrl } from '@/core/webTarget'
+import { buildDnrRules } from './dnr'
+import type {
+  BlockedInfo,
+  GateInfo,
+  GateOpenResult,
+  OpFailure,
+  PageState,
+} from './messages'
+import { buildPageUrl, parsePageParams, type PageName } from './pageUrl'
+import { loadState, saveState } from './storage'
+import type { AppState, EngineDeps, TabInfo } from './types'
+import { validateRuleDraft } from './validate'
+
+/** 历史会话保留天数与条数上限 */
+const HISTORY_DAYS = 90
+const HISTORY_MAX = 3000
+const MIN_WAKE_DELAY_MS = 1000
+
+interface Work {
+  state: AppState
+  now: number
+  dirty: boolean
+  /** 状态落盘并同步拦截规则之后再执行的副作用(导航标签页、发通知等) */
+  after: Array<() => Promise<void>>
+}
+
+type Failure = OpFailure
+const ok = { ok: true } as const
+
+/** 标签页正显示在用户眼前:是所在窗口的当前标签页,并且该窗口有焦点(拿不到窗口焦点时按有焦点算) */
+function isTabVisible(tab: TabInfo): boolean {
+  return tab.active && tab.windowFocused !== false
+}
+
+/**
+ * 标签页算不算“在使用”(用来判定离开 / 返回):正显示在眼前,或者正在发声(后台听音乐、看视频)。
+ * 挂在后台、没有声音的标签页不算,与 Android 的“前台才算使用”对齐。
+ */
+function isTabInUse(tab: TabInfo): boolean {
+  return isTabVisible(tab) || tab.audible === true
+}
+
+/**
+ * 引擎:把纯函数的状态机接到存储和浏览器上。
+ * 所有操作串行执行(每次都是 读取 -> 修改 -> 落盘 -> 同步拦截规则与唤醒 -> 副作用),
+ * 因此 Service Worker 被回收重启后只要重新创建引擎即可,不依赖任何内存状态。
+ */
+export class Engine {
+  private queue: Promise<unknown> = Promise.resolve()
+  private lastDnr: string | null = null
+  private lastWake: number | null | undefined = undefined
+
+  constructor(private deps: EngineDeps) {}
+
+  // ---------------------------------------------------------------- 读取
+
+  /** 当前完整状态的副本 */
+  snapshot(): Promise<AppState> {
+    return this.run((w) => structuredClone(w.state))
+  }
+
+  /** 启动或唤醒时调用:结算到期事件并对账拦截规则、唤醒 */
+  init(): Promise<void> {
+    return this.run(() => undefined)
+  }
+
+  /** 定时唤醒:run 的前置结算已经处理了所有到期事件 */
+  tick(): Promise<void> {
+    return this.run(() => undefined)
+  }
+
+  /** 守门页打开时调用:对规则执行一次 open 事件并告知该怎么处理 */
+  gateOpen(ruleId: string): Promise<GateOpenResult> {
+    return this.run((w) => {
+      const rule = this.activeRule(w, ruleId)
+      if (!rule) return { decision: 'none' }
+      const res = this.stepRule(w, rule, { type: 'open', at: w.now })
+      const last = res.effects[res.effects.length - 1]
+      if (last?.type === 'block') return { decision: 'block', lockedUntil: res.runtime.lockedUntil ?? w.now }
+      if (last?.type === 'allow') return { decision: 'allow' }
+      return { decision: 'gate', info: this.gateInfo(w, rule) }
+    })
+  }
+
+  /** 拦截页需要的信息 */
+  blockedInfo(ruleId: string): Promise<BlockedInfo | null> {
+    return this.run((w) => {
+      const rule = w.state.rules.find((r) => r.id === ruleId && !r.deleted)
+      if (!rule) return null
+      const rt = w.state.runtime[ruleId]
+      const lockedUntil = rt?.lockedUntil !== undefined && rt.lockedUntil > w.now ? rt.lockedUntil : undefined
+      const today = localDayKey(w.now, this.deps.tzOffsetMin())
+      const used = rt?.emergencyDay === today ? (rt.emergencyUsed ?? 0) : 0
+      const last = [...w.state.sessions]
+        .filter((s) => s.ruleId === ruleId)
+        .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))[0]
+      return {
+        ruleName: rule.name,
+        lockedUntil,
+        strictness: rule.strictness,
+        emergencyLeft: Math.max(0, EMERGENCY_LIMIT_PER_DAY[rule.strictness] - used),
+        last: last
+          ? {
+              mode: last.mode,
+              goalText: last.goalText,
+              status: last.status,
+              startedAt: last.startedAt,
+              endedAt: last.endedAt,
+            }
+          : undefined,
+      }
+    })
+  }
+
+  /** 内容脚本询问:这个地址当前是否处于会话中,以及浮层该显示什么 */
+  pageState(url: string): Promise<PageState | null> {
+    return this.run((w) => {
+      const rule = resolveRuleForUrl(w.state.rules, url)
+      const rt = rule ? w.state.runtime[rule.id] : undefined
+      const s = rt?.session
+      if (!rule || !rt || !s || s.status !== 'active') return null
+      let streak = 0
+      for (let i = s.checkIns.length - 1; i >= 0 && s.checkIns[i].answer === 'notYet'; i--) streak++
+      return {
+        ruleId: rule.id,
+        ruleName: rule.name,
+        mode: s.mode,
+        phase: phaseOf(rt, w.now),
+        now: w.now,
+        deadlineAt: s.deadlineAt,
+        goalText: s.goalText,
+        nextCheckInAt: s.nextCheckInAt,
+        awaitingAnswerSince: s.awaitingAnswerSince,
+        intervalMin: s.checkInIntervalMin,
+        notYetStreak: streak,
+        maxNotDoneCount: rule.maxNotDoneCount,
+      }
+    })
+  }
+
+  // ---------------------------------------------------------------- 会话命令
+
+  startTime(ruleId: string, durationMin: number): Promise<{ ok: true } | Failure> {
+    return this.command(ruleId, (w, rule) =>
+      this.stepRule(w, rule, { type: 'startTime', at: w.now, sessionId: this.deps.uuid(), durationMin }),
+    )
+  }
+
+  startGoal(ruleId: string, goalText: string, intervalMin: number): Promise<{ ok: true } | Failure> {
+    return this.command(ruleId, (w, rule) =>
+      this.stepRule(w, rule, { type: 'startGoal', at: w.now, sessionId: this.deps.uuid(), goalText, intervalMin }),
+    )
+  }
+
+  answer(ruleId: string, answer: CheckInAnswer): Promise<{ ok: true; suggestLeave: boolean } | Failure> {
+    return this.command(ruleId, (w, rule) => this.stepRule(w, rule, { type: 'answer', at: w.now, answer }))
+  }
+
+  finish(ruleId: string, answer: 'done' | 'giveUp'): Promise<{ ok: true } | Failure> {
+    return this.command(ruleId, (w, rule) => this.stepRule(w, rule, { type: 'finish', at: w.now, answer }))
+  }
+
+  emergencyUnlock(ruleId: string): Promise<{ ok: true } | Failure> {
+    return this.command(ruleId, (w, rule) =>
+      this.stepRule(w, rule, { type: 'emergencyUnlock', at: w.now, sessionId: this.deps.uuid() }),
+    )
+  }
+
+  /**
+   * 标签页、窗口焦点或发声状态变化:同步“离开 / 返回”事件,并给命中会话且正显示的标签页注入浮层。
+   * 只有“在使用”的标签页(见 isTabInUse)才算该规则在场;后台标签页不会让时间继续流逝。
+   */
+  tabsChanged(): Promise<void> {
+    return this.run(async (w) => {
+      const tabs = await this.deps.platform.listTabs()
+      for (const rule of w.state.rules) {
+        const rt = w.state.runtime[rule.id]
+        const s = rt?.session
+        if (!isActiveRule(rule) || !s || s.status !== 'active') continue
+        const present = tabs.some((t) => isTabInUse(t) && this.tabBelongsTo(w, t, rule))
+        if (!present && s.leftAt === undefined) this.stepRule(w, rule, { type: 'leave', at: w.now })
+        else if (present && s.leftAt !== undefined) this.stepRule(w, rule, { type: 'return', at: w.now })
+      }
+      const inject = tabs.filter((t) => {
+        if (!isTabVisible(t)) return false
+        const rule = t.url ? resolveRuleForUrl(w.state.rules, t.url) : null
+        return rule && w.state.runtime[rule.id]?.session?.status === 'active'
+      })
+      w.after.push(async () => {
+        for (const t of inject) await this.deps.platform.injectOverlay(t.id)
+      })
+    })
+  }
+
+  /**
+   * 兜底拦截:标签页地址变化后,如果命中了需要守门或已锁定的规则,就在这里送去守门页或拦截页。
+   * 重定向规则只对经过网络栈的主框架导航生效,会漏掉两类情况:
+   * - 由 Service Worker 接管导航的网站(如 x.com),重定向规则不会被触发
+   * - 单页应用内部的跳转(history.pushState),根本不发网络请求
+   * 映射与 buildDnrRules 保持一致:已锁定 → 拦截页;有进行中的会话 → 放行;其他 → 守门页。
+   */
+  guardTab(tabId: number, url: string): Promise<void> {
+    return this.run((w) => {
+      const rule = resolveRuleForUrl(w.state.rules, url)
+      if (!rule) return
+      const rt = w.state.runtime[rule.id]
+      const locked = rt?.lockedUntil !== undefined && rt.lockedUntil > w.now
+      if (!locked && rt?.session?.status === 'active') return
+      const page: PageName = locked ? 'blocked' : 'gate'
+      w.after.push(async () => {
+        // 排队期间标签页可能已经换了地址(比如重定向规则已经生效),那就不用再处理
+        const tab = (await this.deps.platform.listTabs()).find((t) => t.id === tabId)
+        if (tab?.url !== url) return
+        const base = this.deps.platform.extensionUrl(`${page}.html`)
+        await this.deps.platform.navigateTab(tabId, buildPageUrl(base, rule.id, url))
+      })
+    })
+  }
+
+  // ---------------------------------------------------------------- 配置命令
+
+  saveRule(draft: GuardRule): Promise<{ ok: true; rule: GuardRule } | Failure> {
+    return this.run((w) => {
+      const v = validateRuleDraft(draft, w.state.rules)
+      if (!v.ok) return { ok: false, error: v.error, detail: v.detail } as Failure
+      const current = w.state.rules.find((r) => r.id === v.rule.id) ?? null
+      const planned = planRuleEdit(current, v.rule, w.now, {
+        deviceId: w.state.deviceId,
+        cooldownMin: w.state.settings.cooldownMin,
+      })
+      if (current) w.state.rules = w.state.rules.map((r) => (r.id === planned.id ? planned : r))
+      else w.state.rules = [...w.state.rules, planned]
+      w.dirty = true
+      this.reconcileRuntime(w)
+      return { ok: true, rule: planned }
+    })
+  }
+
+  saveSettings(draft: Settings): Promise<{ ok: true; settings: Settings } | Failure> {
+    return this.run((w) => {
+      const cooldown = draft.cooldownMin
+      if (!Number.isInteger(cooldown) || cooldown < 0 || cooldown > 120) {
+        return { ok: false, error: 'invalid_value', detail: 'cooldownMin' } as Failure
+      }
+      const next = planSettingsEdit(w.state.settings, draft, w.now, { deviceId: w.state.deviceId })
+      if (next !== w.state.settings) {
+        w.state.settings = next
+        w.dirty = true
+      }
+      return { ok: true, settings: next }
+    })
+  }
+
+  exportData(): Promise<{ json: string }> {
+    return this.run((w) => {
+      const { pendingCooldown: _pc, ...settings } = w.state.settings
+      const rules = w.state.rules.map((r) => {
+        const { pendingChange: _p, ...rest } = r
+        return rest
+      })
+      const payload = { version: 1, exportedAt: w.now, rules, sessions: w.state.sessions, settings }
+      return { json: JSON.stringify(payload, null, 2) }
+    })
+  }
+
+  importData(json: string): Promise<{ ok: true; rules: number; sessions: number } | Failure> {
+    return this.run((w) => {
+      let data: { version?: number; rules?: GuardRule[]; sessions?: Session[]; settings?: Settings }
+      try {
+        data = JSON.parse(json)
+      } catch {
+        return { ok: false, error: 'invalid_json' } as Failure
+      }
+      const rules = data.rules ?? []
+      const sessions = data.sessions ?? []
+      const valid =
+        data.version === 1 &&
+        Array.isArray(rules) &&
+        Array.isArray(sessions) &&
+        rules.every((r) => typeof r?.id === 'string' && Array.isArray(r.targets)) &&
+        sessions.every((s) => typeof s?.id === 'string')
+      if (!valid) return { ok: false, error: 'invalid_json' } as Failure
+
+      const ctx = { deviceId: w.state.deviceId, cooldownMin: w.state.settings.cooldownMin }
+      w.state.rules = mergeRules(w.state.rules, rules, w.now, ctx)
+      w.state.sessions = mergeSessions(w.state.sessions, sessions)
+      if (data.settings) w.state.settings = mergeSettings(w.state.settings, data.settings, w.now)
+      w.dirty = true
+      this.reconcileRuntime(w)
+      return { ok: true, rules: rules.length, sessions: sessions.length }
+    })
+  }
+
+  // ---------------------------------------------------------------- 内部:串行执行
+
+  private run<T>(fn: (w: Work) => T | Promise<T>): Promise<T> {
+    const task = this.queue.then(async () => {
+      const now = this.deps.now()
+      const state = await loadState(this.deps.store, now, this.deps.uuid)
+      const w: Work = { state, now, dirty: false, after: [] }
+      this.applyDue(w)
+      this.settleAll(w)
+      const result = await fn(w)
+      await this.commit(w)
+      return result
+    })
+    this.queue = task.then(
+      () => undefined,
+      () => undefined,
+    )
+    return task
+  }
+
+  /** 对规则执行一个命令,把 rejected 效果转换成失败结果 */
+  private command(
+    ruleId: string,
+    fn: (w: Work, rule: GuardRule) => FsmResult,
+  ): Promise<{ ok: true; suggestLeave: boolean } | Failure> {
+    return this.run((w) => {
+      const rule = this.activeRule(w, ruleId)
+      if (!rule) return { ok: false, error: 'not_found' } as Failure
+      const res = fn(w, rule)
+      const rejected = res.effects.find((e) => e.type === 'rejected')
+      if (rejected && rejected.type === 'rejected') return { ok: false, error: rejected.reason } as Failure
+      return { ok: true, suggestLeave: res.effects.some((e) => e.type === 'suggestLeave') }
+    })
+  }
+
+  private activeRule(w: Work, ruleId: string): GuardRule | undefined {
+    return w.state.rules.find((r) => r.id === ruleId && isActiveRule(r))
+  }
+
+  private ctx(w: Work) {
+    return { deviceId: w.state.deviceId, tzOffsetMin: this.deps.tzOffsetMin() }
+  }
+
+  /** 应用已到生效时间的待生效改动 */
+  private applyDue(w: Work): void {
+    const settings = applyDueSettings(w.state.settings, w.now)
+    if (settings !== w.state.settings) {
+      w.state.settings = settings
+      w.dirty = true
+    }
+    let changed = false
+    const rules = w.state.rules.map((rule) => {
+      const next = applyDuePending(rule, w.now)
+      if (next !== rule) changed = true
+      return next
+    })
+    if (changed) {
+      w.state.rules = rules
+      w.dirty = true
+      this.reconcileRuntime(w)
+    }
+  }
+
+  /** 规则被禁用、删除或不存在时,结束它的进行中会话并清除运行态 */
+  private reconcileRuntime(w: Work): void {
+    for (const ruleId of Object.keys(w.state.runtime)) {
+      const rule = w.state.rules.find((r) => r.id === ruleId)
+      if (rule && isActiveRule(rule)) continue
+      const s = w.state.runtime[ruleId].session
+      if (s && s.status === 'active') {
+        const { awaitingAnswerSince: _a, ...rest } = s
+        w.state.sessions.push({
+          ...rest,
+          status: 'completed',
+          endedAt: w.now,
+          updatedAt: w.now,
+          deviceId: w.state.deviceId,
+        })
+      }
+      delete w.state.runtime[ruleId]
+      w.dirty = true
+    }
+  }
+
+  /** 把截至当前已经发生的时间相关转移补上 */
+  private settleAll(w: Work): void {
+    for (const rule of w.state.rules) {
+      if (!isActiveRule(rule) || !w.state.runtime[rule.id]) continue
+      this.stepRule(w, rule, { type: 'tick', at: w.now })
+    }
+  }
+
+  /** 对规则执行状态机事件,保存运行态并登记效果的后续处理 */
+  private stepRule(w: Work, rule: GuardRule, event: FsmEvent): FsmResult {
+    const prev = w.state.runtime[rule.id] ?? { ruleId: rule.id }
+    const res = step(prev, rule, event, this.ctx(w))
+    const keep = res.runtime.session || res.runtime.lockedUntil !== undefined || res.runtime.emergencyDay
+    if (keep) {
+      if (!deepEqual(prev, res.runtime)) {
+        w.state.runtime[rule.id] = res.runtime
+        w.dirty = true
+      }
+    } else if (w.state.runtime[rule.id]) {
+      delete w.state.runtime[rule.id]
+      w.dirty = true
+    }
+    this.queueEffects(w, rule, event, res.effects)
+    return res
+  }
+
+  private queueEffects(w: Work, rule: GuardRule, event: FsmEvent, effects: FsmEffect[]): void {
+    for (const e of effects) {
+      switch (e.type) {
+        case 'sessionEnded': {
+          w.state.sessions.push(e.session)
+          w.dirty = true
+          // 用户在页面里主动结束(回答完成/放弃、主动结束)时,把标签页带回守门页
+          if (event.type === 'answer' || event.type === 'finish') {
+            const status = e.session.status
+            w.after.push(() => this.redirectTabs(w, rule, 'gate', { ended: status }))
+          }
+          break
+        }
+        case 'block':
+          if (e.reason === 'expired') w.after.push(() => this.redirectTabs(w, rule, 'blocked'))
+          break
+        case 'promptCheckIn':
+          w.after.push(() => this.deliverPrompt(w, rule))
+          break
+        default:
+          break
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- 内部:副作用
+
+  private tabBelongsTo(w: Work, tab: TabInfo, rule: GuardRule): boolean {
+    if (!tab.url) return false
+    if (resolveRuleForUrl(w.state.rules, tab.url)?.id === rule.id) return true
+    // 守门页和拦截页属于对应规则的流程(开始会话后、跳回原地址前不应被当成“离开”)
+    for (const page of ['gate', 'blocked'] as const) {
+      const base = this.deps.platform.extensionUrl(`${page}.html`)
+      if (tab.url.startsWith(base)) {
+        try {
+          return parsePageParams(tab.url).ruleId === rule.id
+        } catch {
+          return false
+        }
+      }
+    }
+    return false
+  }
+
+  private async tabsOfRule(w: Work, rule: GuardRule): Promise<TabInfo[]> {
+    const tabs = await this.deps.platform.listTabs()
+    return tabs.filter((t) => t.url && resolveRuleForUrl(w.state.rules, t.url)?.id === rule.id)
+  }
+
+  private async redirectTabs(
+    w: Work,
+    rule: GuardRule,
+    page: PageName,
+    extra: Record<string, string> = {},
+  ): Promise<void> {
+    const base = this.deps.platform.extensionUrl(`${page}.html`)
+    for (const tab of await this.tabsOfRule(w, rule)) {
+      await this.deps.platform.navigateTab(tab.id, buildPageUrl(base, rule.id, tab.url as string, extra))
+    }
+  }
+
+  /** 弹出目标询问:命中的标签页里显示浮层;没有可见的目标标签页时发通知兜底 */
+  private async deliverPrompt(w: Work, rule: GuardRule): Promise<void> {
+    const session = w.state.runtime[rule.id]?.session
+    const tabs = await this.tabsOfRule(w, rule)
+    for (const t of tabs) {
+      await this.deps.platform.injectOverlay(t.id)
+      await this.deps.platform.sendToTab(t.id, { type: 'state-changed' })
+    }
+    const visible = tabs.some(isTabVisible)
+    if (!visible && w.state.settings.notificationsEnabled) {
+      await this.deps.platform.notify({
+        id: `checkin:${rule.id}`,
+        title: `${rule.name}:目标完成了吗?`,
+        message: session?.goalText ?? '',
+        buttons: ['完成了', '还没'],
+      })
+    }
+  }
+
+  private gateInfo(w: Work, rule: GuardRule): GateInfo {
+    const tz = this.deps.tzOffsetMin()
+    const today = localDayKey(w.now, tz)
+    const todays = w.state.sessions.filter((s) => s.ruleId === rule.id && localDayKey(s.startedAt, tz) === today)
+    const minutes = todays.reduce((sum, s) => sum + usedMs(s, w.now), 0) / 60000
+    const first = rule.targets.find((t) => t.kind === 'web')
+    return {
+      ruleName: rule.name,
+      mode: rule.mode,
+      durationOptionsMin: rule.durationOptionsMin,
+      defaultDurationMin: rule.defaultDurationMin,
+      checkInOptionsMin: allowedCheckInOptions(rule),
+      defaultCheckInMin: rule.checkInIntervalMin,
+      goalMinLength: GOAL_MIN_LENGTH,
+      host: first?.label ?? first?.value ?? rule.name,
+      todayCount: todays.length,
+      todayMinutes: Math.round(minutes),
+    }
+  }
+
+  // ---------------------------------------------------------------- 内部:落盘与对账
+
+  private computeWake(w: Work): number | null {
+    const candidates: number[] = []
+    for (const rule of w.state.rules) {
+      if (rule.pendingChange) candidates.push(rule.pendingChange.effectiveAt)
+      const rt = w.state.runtime[rule.id]
+      if (rt && isActiveRule(rule)) {
+        const at = nextWakeAt(rt, rule)
+        if (at !== null) candidates.push(at)
+      }
+    }
+    if (w.state.settings.pendingCooldown) candidates.push(w.state.settings.pendingCooldown.effectiveAt)
+    if (candidates.length === 0) return null
+    return Math.max(Math.min(...candidates), w.now + MIN_WAKE_DELAY_MS)
+  }
+
+  private async commit(w: Work): Promise<void> {
+    const cutoff = w.now - HISTORY_DAYS * DAY_MS
+    const before = w.state.sessions.length
+    w.state.sessions = w.state.sessions.filter((s) => (s.endedAt ?? s.startedAt) >= cutoff)
+    if (w.state.sessions.length > HISTORY_MAX) w.state.sessions = w.state.sessions.slice(-HISTORY_MAX)
+    if (w.state.sessions.length !== before) w.dirty = true
+
+    if (w.dirty) await saveState(this.deps.store, w.state)
+
+    const pages = {
+      gate: this.deps.platform.extensionUrl('gate.html'),
+      blocked: this.deps.platform.extensionUrl('blocked.html'),
+    }
+    const dnr = buildDnrRules(w.state.rules, w.state.runtime, w.now, pages)
+    const dnrJson = JSON.stringify(dnr)
+    if (dnrJson !== this.lastDnr) {
+      await this.deps.platform.setRedirectRules(dnr)
+      this.lastDnr = dnrJson
+    }
+
+    const wake = this.computeWake(w)
+    if (wake !== this.lastWake) {
+      await this.deps.platform.scheduleWake(wake)
+      this.lastWake = wake
+    }
+
+    for (const task of w.after) {
+      try {
+        await task()
+      } catch (err) {
+        console.warn('[engine] 副作用执行失败', err)
+      }
+    }
+  }
+}

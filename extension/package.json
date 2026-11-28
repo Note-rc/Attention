@@ -1,0 +1,34 @@
+{
+  "name": "contorl-extension",
+  "description": "专注守门人 Chrome 插件:打开指定网站时选择时间控制或计划目标",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "build:e2e": "WXT_E2E=1 wxt build",
+    "zip": "wxt zip",
+    "compile": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "node e2e/smoke.mjs",
+    "e2e:sw": "node e2e/serviceworker.mjs",
+    "postinstall": "wxt prepare",
+    "build:e2e-narrow": "WXT_E2E=narrow wxt build",
+    "e2e:initiator": "node e2e/initiator.mjs"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@wxt-dev/module-react": "^1.1.0",
+    "puppeteer-core": "^25.19.0",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.0",
+    "wxt": "^0.21.0"
+  }
+}

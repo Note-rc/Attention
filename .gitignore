@@ -1,0 +1,15 @@
+node_modules/
+.output/
+.output-e2e/
+.wxt/
+*.zip
+.DS_Store
+.e2e-profile/
+.output-e2e-narrow/
+e2e/screenshots/
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+android/.idea/
+__pycache__/

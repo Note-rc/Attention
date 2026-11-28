@@ -1,0 +1,169 @@
+# 会话状态机
+
+状态机是纯函数:
+
+```
+step(runtime, rule, event, ctx) -> { runtime, effects }
+nextWakeAt(runtime, rule) -> timestamp | null
+```
+
+- `runtime`:该规则的运行态 `RuleRuntime`
+- `rule`:该规则当前生效的 `GuardRule`(调用方先应用到期的 `pendingChange`)
+- `ctx`:`{ deviceId, tzOffsetMin }`
+- 不读时钟:时间只来自事件的 `at`;不生成 ID:会话 ID 由事件传入
+
+## 状态图
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Gate: open
+    Gate --> TimeSession: startTime
+    Gate --> GoalSession: startGoal
+    TimeSession --> Blocked: 到期
+    TimeSession --> Ended: 离开超过宽限期
+    GoalSession --> CheckIn: 询问时刻到达
+    CheckIn --> Ended: done 或 giveUp
+    CheckIn --> GoalSession: notYet
+    GoalSession --> Ended: 离开超过宽限期
+    Blocked --> TimeSession: emergencyUnlock
+    Blocked --> Idle: 锁定期结束
+    Ended --> Idle
+```
+
+`Idle`、`Gate`、`Blocked`、`Ended` 不单独存储,由运行态推导:
+
+- 有进行中会话 → TimeSession 或 GoalSession(`awaitingAnswerSince` 不为空时处于 CheckIn)
+- `lockedUntil` 大于当前时间 → Blocked
+- 否则 → Idle,`open` 时进入 Gate
+
+## 事件
+
+- `open { at }`:用户打开了受控目标
+- `startTime { at, sessionId, durationMin }`:在 Gate 里选择时间控制
+- `startGoal { at, sessionId, goalText, intervalMin }`:在 Gate 里填写目标
+- `tick { at }`:定时唤醒,推进时间相关的转移
+- `answer { at, answer }`:回答询问,`answer` 为 `done` / `notYet` / `giveUp`
+- `finish { at, answer }`:用户在目标会话中主动结束(不必等询问),`answer` 为 `done` / `giveUp`
+- `leave { at }`:用户离开了目标(所有该目标的标签页或界面都已关闭)
+- `return { at }`:用户回到了目标
+- `emergencyUnlock { at, sessionId }`:紧急解锁
+
+## 效果
+
+- `gate`:需要展示守门页
+- `allow`:放行
+- `block { reason }`:拦截,`reason` 为 `expired`(刚到期)或 `lockout`(锁定期内)
+- `promptCheckIn`:需要弹出目标询问(重复提醒时也会再次出现)
+- `suggestLeave`:连续“还没完成”达到上限,建议离开
+- `sessionEnded { session }`:会话结束,调用方应把它写入历史
+- `rejected { reason }`:事件不合法,状态不变。`reason` 取值:`locked`、`session_active`、`mode_not_allowed`、`invalid_duration`、`goal_too_short`、`invalid_interval`、`no_prompt`、`no_goal_session`、`emergency_not_allowed`、`not_locked`、`emergency_limit`
+
+## 时间推进 settle(rule, at)
+
+每个事件处理前先 settle,把截至 `at` 已经发生的时间相关转移补上,按时间顺序产生效果。
+
+设有进行中会话 `s`,`leaveEnd = s.leftAt + rule.graceLeaveSec * 1000`(未离开则为无穷大)。
+
+两种模式都只算实际使用的时间:离开期间会话暂停(时间控制不会到期,目标询问不会弹出),回来时顺延(见 return 和 open)。离开超过宽限期才会让会话结束。结束时刻取离开的那一刻 `leftAt`(使用到那时为止),不是 `leaveEnd`,这样统计出来的使用时长里不含宽限期。
+
+**时间控制会话**:
+
+1. 已离开(`leftAt` 不为空):不会到期。若 `leaveEnd <= at`:会话结束,`status=completed`,`endedAt=leftAt`,效果 `sessionEnded`。
+2. 未离开:若 `s.deadlineAt <= at`:`status=expired`,`endedAt=deadlineAt`;若 `rule.lockoutMin > 0` 则 `lockedUntil = deadlineAt + lockoutMin * 60000`;效果 `sessionEnded`、`block { reason: expired }`。
+
+`deadlineAt` 的含义是“如果从现在起一直在使用,到这个时刻用完”。已离开的会话里它是离开前的旧值,界面要显示剩余时间时,用 `deadlineAt - leftAt`。
+
+**目标会话**:
+
+1. 已离开且 `leaveEnd <= at`:会话结束,`status=abandoned`,`endedAt=leftAt`,效果 `sessionEnded`。
+2. 已离开但宽限期未结束:什么都不做,询问计时暂停。
+3. 未离开,处理询问:
+   - `awaitingAnswerSince` 为空且 `at >= nextCheckInAt`:置 `awaitingAnswerSince=at`,效果 `promptCheckIn`。
+   - `awaitingAnswerSince` 不为空且 `at - awaitingAnswerSince >= 120000`:置 `awaitingAnswerSince=at`,效果 `promptCheckIn`(重复提醒)。
+
+最后,若 `lockedUntil` 不为空且 `at >= lockedUntil`,清除 `lockedUntil`。
+
+结束会话时同步清除运行态里的 `session`。
+
+会话的同步元数据:创建时 `deviceId=ctx.deviceId`、`schemaVersion=1`、`deleted=false`、`updatedAt=at`;之后每次修改会话,`updatedAt` 都设为当次事件的 `at`。
+
+## 事件处理
+
+**open**:先 settle。`block` 效果在 open 事件里被丢弃(由 open 自己的判定代替),其余效果保留。然后:
+
+- `lockedUntil > at` → `block { lockout }`
+- 有进行中会话 → 回到目标(同 return:清除 `leftAt` 并顺延),效果 `allow`
+- 否则 → `gate`
+
+**startTime**:先 settle。依次检查,第一个不满足的拒绝:
+
+1. `lockedUntil > at` → `locked`
+2. 有进行中会话 → `session_active`
+3. `rule.mode === 'goal'` → `mode_not_allowed`
+4. `durationMin` 不在 `rule.durationOptionsMin` 里 → `invalid_duration`
+
+通过则创建会话:`mode=time`、`startedAt=at`、`deadlineAt=at+durationMin*60000`、`status=active`、`checkIns=[]`,效果 `allow`。
+
+**startGoal**:先 settle。检查顺序:
+
+1. `lockedUntil > at` → `locked`
+2. 有进行中会话 → `session_active`
+3. `rule.mode === 'time'` → `mode_not_allowed`
+4. 目标文本去首尾空白后长度小于 `GOAL_MIN_LENGTH` → `goal_too_short`
+5. `intervalMin` 不在允许档位里 → `invalid_interval`
+
+允许档位 = `CHECKIN_OPTIONS_MIN` 中不大于 `rule.checkInIntervalMin` 的值,加上 `rule.checkInIntervalMin` 本身,去重。
+
+通过则创建会话:`mode=goal`、`goalText` 为去空白后的文本、`checkInIntervalMin=intervalMin`、`nextCheckInAt=at+intervalMin*60000`,效果 `allow`。
+
+**tick**:只做 settle。
+
+**answer**:先 settle。没有进行中的目标会话,或 `awaitingAnswerSince` 为空 → `no_prompt`。否则在 `checkIns` 追加 `{ at, answer }`,清除 `awaitingAnswerSince`,然后:
+
+- `done`:`status=completed`,`endedAt=at`,效果 `sessionEnded`
+- `giveUp`:`status=abandoned`,`endedAt=at`,效果 `sessionEnded`
+- `notYet`:统计 `checkIns` 末尾连续的 `notYet` 个数 `n`(含本次):
+  - `n >= rule.maxNotDoneCount`:效果 `suggestLeave`,并把会话的 `checkInIntervalMin` 缩短为 `max(1, floor(当前间隔 / 2))`
+  - 然后 `nextCheckInAt = at + 当前间隔 * 60000`
+
+**finish**:先 settle。没有进行中的目标会话 → `no_goal_session`。否则不追加 `checkIns`(它不是对询问的回答),清除 `awaitingAnswerSince`,`status` 为 `completed`(`done`)或 `abandoned`(`giveUp`),`endedAt=at`,效果 `sessionEnded`。时间控制会话不能主动结束,离开即可。
+
+**leave**:先 settle。有进行中会话且 `leftAt` 为空 → 设 `leftAt=at`。否则无变化。
+
+**return**:先 settle。有进行中会话且 `leftAt` 不为空 → 回来。设 `away = at - leftAt`:
+
+- 清除 `leftAt`,`awayMs` 累加 `away`(统计用,见下)
+- 时间控制会话:`deadlineAt += away`
+- 目标会话:`nextCheckInAt += away`;若 `awaitingAnswerSince` 不为空,同样 `+= away`(重复提醒的计时也是暂停的)
+
+否则无变化。
+
+使用时长(统计用):`(endedAt ?? leftAt ?? at) - startedAt - (awayMs ?? 0)`,不小于 0。进行中且已离开的会话,算到离开的那一刻。
+
+**emergencyUnlock**:先 settle。依次检查:
+
+1. `EMERGENCY_LIMIT_PER_DAY[rule.strictness] === 0` → `emergency_not_allowed`
+2. `lockedUntil` 为空或 `<= at` → `not_locked`
+3. 当日(按 `tzOffsetMin` 算本地日)已用次数 `>=` 上限 → `emergency_limit`
+
+通过则:清除 `lockedUntil`,当日计数加一(日期变化则从 1 开始),创建时间控制会话(`emergency=true`、`deadlineAt=at+5分钟`),效果 `allow`。这段会话到期后,按 `lockoutMin` 重新锁定。
+
+## 唤醒时间 nextWakeAt
+
+取下列候选的最小值,没有候选返回空:
+
+- 进行中会话:
+  - 时间控制:未离开取 `deadlineAt`;已离开时暂停,不取它
+  - 目标:未离开时,`awaitingAnswerSince` 为空取 `nextCheckInAt`,否则取 `awaitingAnswerSince + 120000`;已离开时暂停,不取它们
+  - 已离开:`leftAt + graceLeaveSec * 1000`
+- `lockedUntil`(用于锁定期结束后刷新拦截规则)
+
+调用方应在每次状态变化后重新计算并重设唤醒。
+
+## 离开与返回的判定(平台相关)
+
+- Chrome:没有任何“在使用”的标签页的地址匹配该规则的目标 → `leave`;重新出现 → `return`。标签页“在使用”指:它是所在窗口的当前标签页并且该窗口有焦点(拿不到窗口焦点信息时按有焦点算),或者它正在发声(后台听音乐、看视频)。挂在后台、没有声音的标签页不算,所以切到别的标签页、切到别的窗口或别的应用都等同于离开,与 Android 的“前台才算使用”对齐。切换标签页、窗口焦点、开始或停止发声都要重新判定。
+- Android:目标应用不在前台,或者屏幕熄灭、停在锁屏界面 → `leave`;回到前台且屏幕已解锁 → `return`(没有进行中会话时按 `open` 处理)
+
+状态机不关心如何检测,只处理事件。

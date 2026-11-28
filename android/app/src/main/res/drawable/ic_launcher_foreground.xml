@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 一扇门:拱形门框加门把手 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,78 L30,50 C30,38 38,30 54,30 C70,30 78,38 78,50 L78,78 Z M38,78 L70,78 L70,51 C70,43 64,38 54,38 C44,38 38,43 38,51 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M60,58 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+</vector>

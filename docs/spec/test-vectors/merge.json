@@ -1,0 +1,214 @@
+{
+  "description": "规则、会话、设置合并的一致性测试向量,格式与匹配语义见 README.md",
+  "baseRule": {
+    "id": "r1",
+    "name": "短视频",
+    "targets": ["web:youtube.com"],
+    "enabled": true,
+    "mode": "ask",
+    "defaultDurationMin": 15,
+    "durationOptionsMin": [5, 10, 15, 30],
+    "lockoutMin": 30,
+    "checkInIntervalMin": 15,
+    "graceLeaveSec": 60,
+    "maxNotDoneCount": 3,
+    "strictness": "friction",
+    "deviceId": "dev-a",
+    "schemaVersion": 1,
+    "updatedAt": 0,
+    "deleted": false
+  },
+  "baseSession": {
+    "id": "s1",
+    "ruleId": "r1",
+    "mode": "time",
+    "startedAt": 0,
+    "endedAt": 1000,
+    "checkIns": [],
+    "status": "completed",
+    "deviceId": "dev-a",
+    "schemaVersion": 1,
+    "updatedAt": 0,
+    "deleted": false
+  },
+  "baseSettings": {
+    "cooldownMin": 10,
+    "notificationsEnabled": true,
+    "deviceId": "dev-a",
+    "schemaVersion": 1,
+    "updatedAt": 0,
+    "deleted": false
+  },
+  "ruleCases": [
+    {
+      "name": "远端更新且是收紧: 直接采用,并保留远端的时间戳和设备",
+      "local": [{ "id": "r1", "lockoutMin": 30, "updatedAt": 100, "deviceId": "dev-a" }],
+      "remote": [{ "id": "r1", "lockoutMin": 60, "updatedAt": 200, "deviceId": "dev-b" }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": [{ "id": "r1", "lockoutMin": 60, "pendingChange": null, "updatedAt": 200, "deviceId": "dev-b" }]
+    },
+    {
+      "name": "远端更新且是放宽: 进入本机冷静期",
+      "local": [{ "id": "r1", "lockoutMin": 30, "updatedAt": 100, "deviceId": "dev-a" }],
+      "remote": [{ "id": "r1", "lockoutMin": 10, "updatedAt": 200, "deviceId": "dev-b" }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": [
+        {
+          "id": "r1",
+          "lockoutMin": 30,
+          "pendingChange": { "patch": { "lockoutMin": 10 }, "effectiveAt": 601000 },
+          "updatedAt": 200,
+          "deviceId": "dev-b"
+        }
+      ]
+    },
+    {
+      "name": "本地更新: 保留本地",
+      "local": [{ "id": "r1", "lockoutMin": 30, "updatedAt": 300, "deviceId": "dev-a" }],
+      "remote": [{ "id": "r1", "lockoutMin": 60, "updatedAt": 200, "deviceId": "dev-b" }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": [{ "id": "r1", "lockoutMin": 30, "updatedAt": 300, "deviceId": "dev-a" }]
+    },
+    {
+      "name": "时间相同按设备标识裁决: 字典序大者胜(远端胜)",
+      "local": [{ "id": "r1", "lockoutMin": 30, "updatedAt": 100, "deviceId": "dev-a" }],
+      "remote": [{ "id": "r1", "lockoutMin": 60, "updatedAt": 100, "deviceId": "dev-b" }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": [{ "id": "r1", "lockoutMin": 60, "updatedAt": 100, "deviceId": "dev-b" }]
+    },
+    {
+      "name": "时间相同按设备标识裁决: 字典序大者胜(本地胜)",
+      "local": [{ "id": "r1", "lockoutMin": 30, "updatedAt": 100, "deviceId": "dev-c" }],
+      "remote": [{ "id": "r1", "lockoutMin": 60, "updatedAt": 100, "deviceId": "dev-b" }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-c", "cooldownMin": 10 },
+      "expect": [{ "id": "r1", "lockoutMin": 30, "updatedAt": 100, "deviceId": "dev-c" }]
+    },
+    {
+      "name": "远端新增的规则直接加入,并去掉远端带来的待生效改动",
+      "local": [{ "id": "r1" }],
+      "remote": [{ "id": "r2", "name": "资讯", "targets": ["web:zhihu.com"], "pendingChange": { "patch": { "lockoutMin": 5 }, "effectiveAt": 999 } }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": [{ "id": "r1" }, { "id": "r2", "name": "资讯", "targets": ["web:zhihu.com"], "pendingChange": null }]
+    },
+    {
+      "name": "远端删除(墓碑)是放宽: 进入冷静期",
+      "local": [{ "id": "r1", "updatedAt": 100, "deviceId": "dev-a" }],
+      "remote": [{ "id": "r1", "deleted": true, "updatedAt": 200, "deviceId": "dev-b" }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": [
+        {
+          "id": "r1",
+          "deleted": false,
+          "pendingChange": { "patch": { "deleted": true }, "effectiveAt": 601000 },
+          "updatedAt": 200
+        }
+      ]
+    },
+    {
+      "name": "只在本地存在的规则原样保留",
+      "local": [{ "id": "r1", "updatedAt": 300 }, { "id": "r3", "name": "本地独有" }],
+      "remote": [{ "id": "r1", "lockoutMin": 60, "updatedAt": 200, "deviceId": "dev-b" }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": [{ "id": "r1", "lockoutMin": 30 }, { "id": "r3", "name": "本地独有" }]
+    },
+    {
+      "name": "远端规则自带的待生效改动被忽略",
+      "local": [{ "id": "r1", "updatedAt": 100 }],
+      "remote": [
+        { "id": "r1", "lockoutMin": 60, "updatedAt": 200, "deviceId": "dev-b", "pendingChange": { "patch": { "enabled": false }, "effectiveAt": 50 } }
+      ],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": [{ "id": "r1", "lockoutMin": 60, "enabled": true, "pendingChange": null }]
+    },
+    {
+      "name": "远端删除了目标是放宽,新增目标是收紧",
+      "local": [{ "id": "r1", "targets": ["web:youtube.com", "web:bilibili.com"], "updatedAt": 100 }],
+      "remote": [{ "id": "r1", "targets": ["web:youtube.com", "web:weibo.com"], "updatedAt": 200, "deviceId": "dev-b" }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 10 },
+      "expect": [
+        {
+          "id": "r1",
+          "targets": ["web:youtube.com", "web:bilibili.com", "web:weibo.com"],
+          "pendingChange": { "patch": { "targets": ["web:youtube.com", "web:weibo.com"] }, "effectiveAt": 601000 }
+        }
+      ]
+    },
+    {
+      "name": "冷静期为 0 时远端放宽立即生效",
+      "local": [{ "id": "r1", "lockoutMin": 30, "updatedAt": 100, "deviceId": "dev-a" }],
+      "remote": [{ "id": "r1", "lockoutMin": 10, "updatedAt": 200, "deviceId": "dev-b" }],
+      "now": 1000,
+      "ctx": { "deviceId": "dev-a", "cooldownMin": 0 },
+      "expect": [{ "id": "r1", "lockoutMin": 10, "pendingChange": null, "updatedAt": 200, "deviceId": "dev-b" }]
+    }
+  ],
+  "sessionCases": [
+    {
+      "name": "按 id 取并集,同 id 取较新者,远端进行中的会话忽略",
+      "local": [{ "id": "s1", "status": "completed", "updatedAt": 100, "deviceId": "dev-a" }],
+      "remote": [
+        { "id": "s1", "status": "expired", "updatedAt": 50, "deviceId": "dev-b" },
+        { "id": "s2", "status": "completed", "updatedAt": 10, "deviceId": "dev-b" },
+        { "id": "s3", "status": "active", "updatedAt": 10, "deviceId": "dev-b" }
+      ],
+      "expect": [
+        { "id": "s1", "status": "completed" },
+        { "id": "s2", "status": "completed" }
+      ]
+    },
+    {
+      "name": "远端同 id 且更新时取远端",
+      "local": [{ "id": "s1", "status": "completed", "updatedAt": 50, "deviceId": "dev-a" }],
+      "remote": [{ "id": "s1", "status": "abandoned", "updatedAt": 100, "deviceId": "dev-b" }],
+      "expect": [{ "id": "s1", "status": "abandoned", "deviceId": "dev-b" }]
+    },
+    {
+      "name": "重复导入同一批数据结果不变(幂等)",
+      "local": [{ "id": "s1", "status": "completed", "updatedAt": 100 }, { "id": "s2", "status": "expired", "updatedAt": 100 }],
+      "remote": [{ "id": "s1", "status": "completed", "updatedAt": 100 }, { "id": "s2", "status": "expired", "updatedAt": 100 }],
+      "expect": [
+        { "id": "s1", "status": "completed" },
+        { "id": "s2", "status": "expired" }
+      ]
+    }
+  ],
+  "settingsCases": [
+    {
+      "name": "远端更新: 通知开关采用远端,冷静期缩短进入待生效",
+      "local": { "cooldownMin": 10, "notificationsEnabled": true, "updatedAt": 100, "deviceId": "dev-a" },
+      "remote": { "cooldownMin": 5, "notificationsEnabled": false, "updatedAt": 200, "deviceId": "dev-b" },
+      "now": 1000,
+      "expect": {
+        "cooldownMin": 10,
+        "pendingCooldown": { "value": 5, "effectiveAt": 601000 },
+        "notificationsEnabled": false,
+        "updatedAt": 200,
+        "deviceId": "dev-b"
+      }
+    },
+    {
+      "name": "本地更新: 保留本地",
+      "local": { "cooldownMin": 10, "notificationsEnabled": true, "updatedAt": 300, "deviceId": "dev-a" },
+      "remote": { "cooldownMin": 5, "notificationsEnabled": false, "updatedAt": 200, "deviceId": "dev-b" },
+      "now": 1000,
+      "expect": { "cooldownMin": 10, "pendingCooldown": null, "notificationsEnabled": true, "updatedAt": 300, "deviceId": "dev-a" }
+    },
+    {
+      "name": "远端冷静期变长立即生效",
+      "local": { "cooldownMin": 10, "updatedAt": 100, "deviceId": "dev-a" },
+      "remote": { "cooldownMin": 20, "updatedAt": 200, "deviceId": "dev-b" },
+      "now": 1000,
+      "expect": { "cooldownMin": 20, "pendingCooldown": null, "updatedAt": 200, "deviceId": "dev-b" }
+    }
+  ]
+}

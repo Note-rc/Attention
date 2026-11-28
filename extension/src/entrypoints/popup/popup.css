@@ -1,0 +1,41 @@
+body {
+  width: 360px;
+  min-height: 140px;
+  background:
+    radial-gradient(420px 220px at 0% -20%, var(--bg-glow-1), transparent 70%), var(--bg);
+}
+
+.popup {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.popup h2 {
+  font-size: 16px;
+}
+
+.item {
+  border: 1px solid var(--line);
+  background: var(--card);
+  border-radius: 18px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: var(--shadow-sm);
+}
+
+.item .time {
+  font: 600 34px/1.1 var(--font-num);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.join-select {
+  padding: 6px 36px 6px 12px;
+  font-size: 12.5px;
+  border-radius: 999px;
+  background-position: right 12px center;
+}

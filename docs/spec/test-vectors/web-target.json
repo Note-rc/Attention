@@ -1,0 +1,97 @@
+{
+  "description": "网站目标的规范化、匹配、优先级解析与重复检测一致性测试向量,格式与匹配语义见 README.md",
+  "baseRule": { "name": "规则", "enabled": true, "deleted": false },
+  "normalizeCases": [
+    { "input": "youtube.com", "expect": { "ok": true, "host": "youtube.com" } },
+    { "input": "  x.com  ", "expect": { "ok": true, "host": "x.com" } },
+    { "input": "https://www.youtube.com/watch?v=1", "expect": { "ok": true, "host": "youtube.com", "pathPrefix": "/watch" } },
+    { "input": "https://www.youtube.com/shorts/abc?x=1#t", "expect": { "ok": true, "host": "youtube.com", "pathPrefix": "/shorts/abc" } },
+    { "input": "youtube.com/shorts/", "expect": { "ok": true, "host": "youtube.com", "pathPrefix": "/shorts" } },
+    { "input": "youtube.com/", "expect": { "ok": true, "host": "youtube.com" } },
+    { "input": "HTTPS://WWW.Bilibili.COM:8080/", "expect": { "ok": true, "host": "bilibili.com" } },
+    { "input": "http://user:pw@Example.com:8080/a/b/?q=1#h", "expect": { "ok": true, "host": "example.com", "pathPrefix": "/a/b" } },
+    { "input": "*.reddit.com", "expect": { "ok": true, "host": "reddit.com" } },
+    { "input": "https://*.reddit.com/r/all", "expect": { "ok": true, "host": "reddit.com", "pathPrefix": "/r/all" } },
+    { "input": "m.youtube.com", "expect": { "ok": true, "host": "m.youtube.com" } },
+    { "input": "example.com.", "expect": { "ok": true, "host": "example.com" } },
+    { "input": "例子.中国", "expect": { "ok": true, "host": "xn--fsqu00a.xn--fiqs8s" } },
+    { "input": "", "expect": { "ok": false, "reason": "empty" } },
+    { "input": "   ", "expect": { "ok": false, "reason": "empty" } },
+    { "input": "chrome://extensions", "expect": { "ok": false, "reason": "unsupported_scheme" } },
+    { "input": "chrome-extension://abcdef/gate.html", "expect": { "ok": false, "reason": "unsupported_scheme" } },
+    { "input": "file:///etc/hosts", "expect": { "ok": false, "reason": "unsupported_scheme" } },
+    { "input": "ftp://a.com", "expect": { "ok": false, "reason": "unsupported_scheme" } },
+    { "input": "localhost:3000", "expect": { "ok": false, "reason": "invalid_host" } },
+    { "input": "abc", "expect": { "ok": false, "reason": "invalid_host" } },
+    { "input": "http://192.168.1.1/", "expect": { "ok": false, "reason": "ip_not_supported" } },
+    { "input": "http://[::1]/", "expect": { "ok": false, "reason": "ip_not_supported" } },
+    { "input": "a b.com", "expect": { "ok": false, "reason": "invalid" } },
+    { "input": "http://", "expect": { "ok": false, "reason": "invalid" } }
+  ],
+  "matchCases": [
+    { "target": "web:youtube.com", "url": "https://www.youtube.com/watch?v=1", "expect": true },
+    { "target": "web:youtube.com", "url": "https://m.youtube.com/", "expect": true },
+    { "target": "web:youtube.com", "url": "https://youtube.com", "expect": true },
+    { "target": "web:youtube.com", "url": "http://youtube.com/", "expect": true },
+    { "target": "web:youtube.com", "url": "https://YOUTUBE.com/", "expect": true },
+    { "target": "web:youtube.com", "url": "https://notyoutube.com/", "expect": false },
+    { "target": "web:youtube.com", "url": "https://youtube.com.evil.com/", "expect": false },
+    { "target": "web:youtube.com", "url": "ftp://youtube.com/", "expect": false },
+    { "target": "web:youtube.com", "url": "chrome://youtube.com/", "expect": false },
+    { "target": "web:youtube.com", "url": "not a url", "expect": false },
+    { "target": "web:github.com", "url": "https://gist.github.com/a", "expect": true },
+    { "target": "web:youtube.com/shorts", "url": "https://www.youtube.com/shorts", "expect": true },
+    { "target": "web:youtube.com/shorts", "url": "https://www.youtube.com/shorts/abc", "expect": true },
+    { "target": "web:youtube.com/shorts", "url": "https://www.youtube.com/shorts?x=1", "expect": true },
+    { "target": "web:youtube.com/shorts", "url": "https://www.youtube.com/shortsX", "expect": false },
+    { "target": "web:youtube.com/shorts", "url": "https://www.youtube.com/watch", "expect": false },
+    { "target": "web:youtube.com/shorts", "url": "https://www.youtube.com/", "expect": false }
+  ],
+  "resolveCases": {
+    "rules": [
+      { "id": "r1", "targets": ["web:youtube.com"] },
+      { "id": "r2", "targets": ["web:youtube.com/shorts"] },
+      { "id": "r3", "enabled": false, "targets": ["web:bilibili.com"] },
+      { "id": "r4", "deleted": true, "targets": ["web:weibo.com"] },
+      { "id": "r5", "targets": ["web:music.youtube.com"] },
+      { "id": "r6", "targets": ["web:github.com/orgs"] },
+      { "id": "r7", "targets": ["web:github.com/orgs/foo"] },
+      { "id": "r8", "targets": ["web:docs.example.org/guide/api"] },
+      { "id": "r9", "targets": ["web:docs.example.org/guide"] },
+      { "id": "r10", "targets": ["web:sub.example.net/x"] },
+      { "id": "r11", "targets": ["web:example.net/x/y"] }
+    ],
+    "cases": [
+      { "url": "https://www.youtube.com/watch?v=1", "expect": "r1" },
+      { "url": "https://www.youtube.com/shorts/abc", "expect": "r2" },
+      { "url": "https://music.youtube.com/", "expect": "r5" },
+      { "url": "https://github.com/orgs/bar", "expect": "r6" },
+      { "url": "https://github.com/orgs/foo/repos", "expect": "r7" },
+      { "url": "https://docs.example.org/guide/api/x", "expect": "r8" },
+      { "url": "https://docs.example.org/guide/intro", "expect": "r9" },
+      { "url": "https://sub.example.net/x/other", "expect": "r10" },
+      { "url": "https://sub.example.net/x/y/z", "expect": "r11" },
+      { "url": "https://example.net/x/y", "expect": "r11" },
+      { "url": "https://www.bilibili.com/", "expect": null },
+      { "url": "https://weibo.com/", "expect": null },
+      { "url": "https://example.com/", "expect": null }
+    ]
+  },
+  "duplicateCases": {
+    "rules": [
+      { "id": "r1", "targets": ["web:youtube.com"] },
+      { "id": "r2", "targets": ["web:youtube.com/shorts"] },
+      { "id": "r3", "enabled": false, "targets": ["web:bilibili.com"] },
+      { "id": "r4", "deleted": true, "targets": ["web:weibo.com"] }
+    ],
+    "cases": [
+      { "candidate": "web:youtube.com", "expect": "r1" },
+      { "candidate": "web:youtube.com/shorts", "expect": "r2" },
+      { "candidate": "web:youtube.com/shorts/x", "expect": null },
+      { "candidate": "web:youtube.com", "excludeRuleId": "r1", "expect": null },
+      { "candidate": "web:bilibili.com", "expect": "r3" },
+      { "candidate": "web:weibo.com", "expect": null },
+      { "candidate": "web:zhihu.com", "expect": null }
+    ]
+  }
+}

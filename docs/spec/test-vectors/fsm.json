@@ -1,0 +1,616 @@
+{
+  "description": "会话状态机一致性测试向量,格式与匹配语义见 README.md",
+  "ctx": { "deviceId": "dev-test", "tzOffsetMin": 0 },
+  "baseRule": {
+    "id": "r1",
+    "name": "短视频",
+    "targets": ["web:youtube.com"],
+    "enabled": true,
+    "mode": "ask",
+    "defaultDurationMin": 15,
+    "durationOptionsMin": [5, 10, 15, 30],
+    "lockoutMin": 30,
+    "checkInIntervalMin": 15,
+    "graceLeaveSec": 60,
+    "maxNotDoneCount": 3,
+    "strictness": "friction",
+    "deviceId": "dev-a",
+    "schemaVersion": 1,
+    "updatedAt": 0,
+    "deleted": false
+  },
+  "cases": [
+    {
+      "name": "time_basic_flow: 开始、放行、到期拦截、锁定期、锁定结束",
+      "steps": [
+        { "event": { "type": "open", "at": 0 }, "expect": { "effects": [{ "type": "gate" }], "runtime": { "session": null } } },
+        {
+          "event": { "type": "startTime", "at": 1000, "sessionId": "s1", "durationMin": 15 },
+          "expect": {
+            "effects": [{ "type": "allow" }],
+            "runtime": { "session": { "id": "s1", "ruleId": "r1", "mode": "time", "startedAt": 1000, "deadlineAt": 901000, "status": "active", "deviceId": "dev-test", "updatedAt": 1000 } }
+          }
+        },
+        { "event": { "type": "open", "at": 2000 }, "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "id": "s1" } } } },
+        { "event": { "type": "tick", "at": 900999 }, "expect": { "effects": [], "runtime": { "session": { "status": "active" } } } },
+        {
+          "event": { "type": "tick", "at": 901000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "s1", "mode": "time", "status": "expired", "endedAt": 901000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": 2701000 }
+          }
+        },
+        { "event": { "type": "open", "at": 1000000 }, "expect": { "effects": [{ "type": "block", "reason": "lockout" }], "runtime": { "lockedUntil": 2701000 } } },
+        {
+          "event": { "type": "startTime", "at": 1000000, "sessionId": "s2", "durationMin": 5 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "locked" }], "runtime": { "session": null, "lockedUntil": 2701000 } }
+        },
+        { "event": { "type": "open", "at": 2701000 }, "expect": { "effects": [{ "type": "gate" }], "runtime": { "session": null, "lockedUntil": null } } }
+      ]
+    },
+    {
+      "name": "time_lockout_zero: 锁定期为 0 时只拦截当次,再次打开直接进守门页",
+      "rule": { "lockoutMin": 0 },
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        {
+          "event": { "type": "tick", "at": 300000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "status": "expired", "endedAt": 300000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": null }
+          }
+        },
+        { "event": { "type": "open", "at": 300001 }, "expect": { "effects": [{ "type": "gate" }] } }
+      ]
+    },
+    {
+      "name": "time_invalid_duration: 时长不在档位内被拒绝",
+      "steps": [
+        {
+          "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 20 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "invalid_duration" }], "runtime": { "session": null } }
+        },
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 30 }, "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "deadlineAt": 1800000 } } } }
+      ]
+    },
+    {
+      "name": "time_mode_not_allowed: 规则只允许目标模式时不能开时间控制",
+      "rule": { "mode": "goal" },
+      "steps": [
+        {
+          "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 20 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "mode_not_allowed" }] }
+        }
+      ]
+    },
+    {
+      "name": "goal_mode_not_allowed: 规则只允许时间控制时不能开目标会话",
+      "rule": { "mode": "time" },
+      "steps": [
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "mode_not_allowed" }] }
+        }
+      ]
+    },
+    {
+      "name": "session_active: 已有进行中会话时不能再开始",
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 15 }, "expect": { "effects": [{ "type": "allow" }] } },
+        {
+          "event": { "type": "startTime", "at": 1000, "sessionId": "s2", "durationMin": 5 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "session_active" }], "runtime": { "session": { "id": "s1" } } }
+        },
+        {
+          "event": { "type": "startGoal", "at": 1000, "sessionId": "s3", "goalText": "写完周报初稿", "intervalMin": 10 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "session_active" }] }
+        }
+      ]
+    },
+    {
+      "name": "goal_basic_flow_done: 询问、重复提醒、回答完成",
+      "rule": { "mode": "goal" },
+      "steps": [
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 },
+          "expect": {
+            "effects": [{ "type": "allow" }],
+            "runtime": { "session": { "id": "s1", "mode": "goal", "goalText": "写完周报初稿", "checkInIntervalMin": 10, "nextCheckInAt": 600000, "status": "active", "checkIns": [] } }
+          }
+        },
+        { "event": { "type": "tick", "at": 599999 }, "expect": { "effects": [], "runtime": { "session": { "awaitingAnswerSince": null } } } },
+        { "event": { "type": "tick", "at": 600000 }, "expect": { "effects": [{ "type": "promptCheckIn" }], "runtime": { "session": { "awaitingAnswerSince": 600000 } } } },
+        { "event": { "type": "tick", "at": 700000 }, "expect": { "effects": [], "runtime": { "session": { "awaitingAnswerSince": 600000 } } } },
+        { "event": { "type": "tick", "at": 720000 }, "expect": { "effects": [{ "type": "promptCheckIn" }], "runtime": { "session": { "awaitingAnswerSince": 720000 } } } },
+        {
+          "event": { "type": "answer", "at": 730000, "answer": "done" },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "s1", "status": "completed", "endedAt": 730000, "checkIns": [{ "at": 730000, "answer": "done" }] } }
+            ],
+            "runtime": { "session": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "goal_not_yet_escalation: 连续还没完成达到上限后建议离开并缩短间隔,下限为 1 分钟",
+      "rule": { "mode": "goal", "maxNotDoneCount": 2, "checkInIntervalMin": 30 },
+      "steps": [
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "整理读书笔记", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "tick", "at": 600000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        {
+          "event": { "type": "answer", "at": 610000, "answer": "notYet" },
+          "expect": {
+            "effects": [],
+            "runtime": { "session": { "checkInIntervalMin": 10, "nextCheckInAt": 1210000, "awaitingAnswerSince": null, "checkIns": [{ "at": 610000, "answer": "notYet" }] } }
+          }
+        },
+        { "event": { "type": "tick", "at": 1210000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        {
+          "event": { "type": "answer", "at": 1220000, "answer": "notYet" },
+          "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 5, "nextCheckInAt": 1520000 } } }
+        },
+        { "event": { "type": "tick", "at": 1520000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        {
+          "event": { "type": "answer", "at": 1530000, "answer": "notYet" },
+          "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 2, "nextCheckInAt": 1650000 } } }
+        },
+        { "event": { "type": "tick", "at": 1650000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        {
+          "event": { "type": "answer", "at": 1660000, "answer": "notYet" },
+          "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 1, "nextCheckInAt": 1720000 } } }
+        },
+        { "event": { "type": "tick", "at": 1720000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        {
+          "event": { "type": "answer", "at": 1730000, "answer": "notYet" },
+          "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 1, "nextCheckInAt": 1790000 } } }
+        },
+        { "event": { "type": "tick", "at": 1790000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        {
+          "event": { "type": "answer", "at": 1800000, "answer": "giveUp" },
+          "expect": {
+            "effects": [{ "type": "sessionEnded", "session": { "status": "abandoned", "endedAt": 1800000 } }],
+            "runtime": { "session": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "goal_not_yet_threshold: 上限为 3 时,前两次还没完成不升级,第三次才升级",
+      "rule": { "mode": "goal", "maxNotDoneCount": 3, "checkInIntervalMin": 15 },
+      "steps": [
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "调试登录接口", "intervalMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "tick", "at": 300000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 301000, "answer": "notYet" }, "expect": { "effects": [], "runtime": { "session": { "checkInIntervalMin": 5, "nextCheckInAt": 601000 } } } },
+        { "event": { "type": "tick", "at": 601000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 602000, "answer": "notYet" }, "expect": { "effects": [], "runtime": { "session": { "checkInIntervalMin": 5, "nextCheckInAt": 902000 } } } },
+        { "event": { "type": "tick", "at": 902000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        {
+          "event": { "type": "answer", "at": 903000, "answer": "notYet" },
+          "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 2, "nextCheckInAt": 1023000 } } }
+        }
+      ]
+    },
+    {
+      "name": "goal_validation: 目标文本长度(按码点)与间隔档位校验",
+      "rule": { "mode": "goal", "checkInIntervalMin": 15 },
+      "steps": [
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "   abc  ", "intervalMin": 10 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "goal_too_short" }], "runtime": { "session": null } }
+        },
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "😀😀😀", "intervalMin": 10 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "goal_too_short" }] }
+        },
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 30 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "invalid_interval" }] }
+        },
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 7 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "invalid_interval" }] }
+        },
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "  读完第三章论文  ", "intervalMin": 15 },
+          "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "goalText": "读完第三章论文", "checkInIntervalMin": 15, "nextCheckInAt": 900000 } } }
+        }
+      ]
+    },
+    {
+      "name": "goal_text_code_points: 四个码点的表情符号文本合法",
+      "rule": { "mode": "goal" },
+      "steps": [
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "😀😀😀😀", "intervalMin": 5 },
+          "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "goalText": "😀😀😀😀" } } }
+        }
+      ]
+    },
+    {
+      "name": "goal_interval_custom_cap: 上限不在候选档位时,上限本身可选",
+      "rule": { "mode": "goal", "checkInIntervalMin": 3 },
+      "steps": [
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "背完二十个单词", "intervalMin": 5 },
+          "expect": { "effects": [{ "type": "rejected", "reason": "invalid_interval" }] }
+        },
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "背完二十个单词", "intervalMin": 3 },
+          "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "nextCheckInAt": 180000 } } }
+        }
+      ]
+    },
+    {
+      "name": "answer_without_prompt: 没有弹出询问时回答被拒绝",
+      "rule": { "mode": "goal" },
+      "steps": [
+        { "event": { "type": "answer", "at": 0, "answer": "done" }, "expect": { "effects": [{ "type": "rejected", "reason": "no_prompt" }] } },
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "answer", "at": 1000, "answer": "done" }, "expect": { "effects": [{ "type": "rejected", "reason": "no_prompt" }], "runtime": { "session": { "id": "s1" } } } }
+      ]
+    },
+    {
+      "name": "goal_finish_early: 目标会话可以不等询问主动结束,不追加询问记录",
+      "rule": { "mode": "goal" },
+      "steps": [
+        { "event": { "type": "finish", "at": 500, "answer": "done" }, "expect": { "effects": [{ "type": "rejected", "reason": "no_goal_session" }] } },
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        {
+          "event": { "type": "finish", "at": 1000, "answer": "done" },
+          "expect": {
+            "effects": [{ "type": "sessionEnded", "session": { "id": "s1", "status": "completed", "endedAt": 1000, "checkIns": [] } }],
+            "runtime": { "session": null }
+          }
+        },
+        { "event": { "type": "startGoal", "at": 2000, "sessionId": "s2", "goalText": "整理读书笔记", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "tick", "at": 602000 }, "expect": { "effects": [{ "type": "promptCheckIn" }], "runtime": { "session": { "awaitingAnswerSince": 602000 } } } },
+        {
+          "event": { "type": "finish", "at": 603000, "answer": "giveUp" },
+          "expect": {
+            "effects": [{ "type": "sessionEnded", "session": { "id": "s2", "status": "abandoned", "endedAt": 603000, "awaitingAnswerSince": null, "checkIns": [] } }],
+            "runtime": { "session": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "time_finish_not_allowed: 时间控制会话不能主动结束",
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 15 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "finish", "at": 1000, "answer": "done" }, "expect": { "effects": [{ "type": "rejected", "reason": "no_goal_session" }], "runtime": { "session": { "id": "s1" } } } }
+      ]
+    },
+    {
+      "name": "time_grace_return_and_expire: 宽限期内回来继续,超过宽限期会话结束",
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 30 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "leave", "at": 100000 }, "expect": { "effects": [], "runtime": { "session": { "leftAt": 100000 } } } },
+        { "event": { "type": "return", "at": 150000 }, "expect": { "effects": [], "runtime": { "session": { "leftAt": null, "awayMs": 50000, "deadlineAt": 1850000 } } } },
+        { "event": { "type": "leave", "at": 200000 }, "expect": { "effects": [], "runtime": { "session": { "leftAt": 200000 } } } },
+        { "event": { "type": "tick", "at": 259999 }, "expect": { "effects": [], "runtime": { "session": { "leftAt": 200000 } } } },
+        {
+          "event": { "type": "tick", "at": 260000 },
+          "expect": {
+            "effects": [{ "type": "sessionEnded", "session": { "id": "s1", "status": "completed", "endedAt": 200000, "awayMs": 50000 } }],
+            "runtime": { "session": null, "lockedUntil": null }
+          }
+        },
+        { "event": { "type": "open", "at": 270000 }, "expect": { "effects": [{ "type": "gate" }] } }
+      ]
+    },
+    {
+      "name": "time_leave_then_open_after_grace: 离开超过宽限期后再打开,先结束旧会话再进守门页",
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 30 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "leave", "at": 100000 }, "expect": { "effects": [] } },
+        {
+          "event": { "type": "open", "at": 200000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "status": "completed", "endedAt": 100000 } },
+              { "type": "gate" }
+            ],
+            "runtime": { "session": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "time_pause_while_away: 离开期间时间暂停,不会到期,宽限期结束只会让会话以完成收场",
+      "rule": { "graceLeaveSec": 600 },
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "leave", "at": 100000 }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 400000 }, "expect": { "effects": [], "runtime": { "session": { "status": "active", "leftAt": 100000 } } } },
+        {
+          "event": { "type": "tick", "at": 800000 },
+          "expect": {
+            "effects": [{ "type": "sessionEnded", "session": { "status": "completed", "endedAt": 100000 } }],
+            "runtime": { "session": null, "lockedUntil": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "time_return_resumes_countdown: 返回时到期时间顺延离开的时长,按剩余时间继续到期",
+      "rule": { "graceLeaveSec": 600 },
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "deadlineAt": 300000 } } } },
+        { "event": { "type": "leave", "at": 100000 }, "expect": { "effects": [] } },
+        {
+          "event": { "type": "return", "at": 400000 },
+          "expect": { "effects": [], "runtime": { "session": { "leftAt": null, "deadlineAt": 600000, "updatedAt": 400000 } } }
+        },
+        { "event": { "type": "tick", "at": 599999 }, "expect": { "effects": [], "runtime": { "session": { "status": "active" } } } },
+        {
+          "event": { "type": "tick", "at": 600000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "status": "expired", "endedAt": 600000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": 2400000 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "time_open_resumes_countdown: open 事件回到目标时同样顺延到期时间,多次离开累加",
+      "rule": { "graceLeaveSec": 600 },
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "leave", "at": 60000 }, "expect": { "effects": [] } },
+        { "event": { "type": "open", "at": 120000 }, "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "leftAt": null, "deadlineAt": 360000 } } } },
+        { "event": { "type": "leave", "at": 180000 }, "expect": { "effects": [] } },
+        { "event": { "type": "return", "at": 240000 }, "expect": { "effects": [], "runtime": { "session": { "leftAt": null, "deadlineAt": 420000 } } } },
+        { "event": { "type": "return", "at": 250000 }, "expect": { "effects": [], "runtime": { "session": { "deadlineAt": 420000 } } } }
+      ]
+    },
+    {
+      "name": "time_leave_at_deadline: 恰好在到期时刻离开,先结算到期",
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        {
+          "event": { "type": "leave", "at": 300000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "status": "expired", "endedAt": 300000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": 2100000 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "goal_pause_while_away: 离开期间询问计时暂停,回来后按剩余时间继续询问",
+      "rule": { "mode": "goal", "graceLeaveSec": 1800 },
+      "steps": [
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "leave", "at": 300000 }, "expect": { "effects": [] } },
+        {
+          "event": { "type": "tick", "at": 700000 },
+          "expect": { "effects": [], "runtime": { "session": { "status": "active", "awaitingAnswerSince": null, "nextCheckInAt": 600000 } } }
+        },
+        {
+          "event": { "type": "return", "at": 900000 },
+          "expect": { "effects": [], "runtime": { "session": { "leftAt": null, "awayMs": 600000, "nextCheckInAt": 1200000 } } }
+        },
+        { "event": { "type": "tick", "at": 1199999 }, "expect": { "effects": [] } },
+        {
+          "event": { "type": "tick", "at": 1200000 },
+          "expect": { "effects": [{ "type": "promptCheckIn" }], "runtime": { "session": { "awaitingAnswerSince": 1200000 } } }
+        }
+      ]
+    },
+    {
+      "name": "goal_return_shifts_awaiting: 等待回答时离开,重复提醒的计时同样暂停",
+      "rule": { "mode": "goal", "graceLeaveSec": 1800 },
+      "steps": [
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "tick", "at": 600000 }, "expect": { "effects": [{ "type": "promptCheckIn" }], "runtime": { "session": { "awaitingAnswerSince": 600000 } } } },
+        { "event": { "type": "leave", "at": 650000 }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 900000 }, "expect": { "effects": [] } },
+        {
+          "event": { "type": "return", "at": 1000000 },
+          "expect": { "effects": [], "runtime": { "session": { "leftAt": null, "awaitingAnswerSince": 950000, "awayMs": 350000 } } }
+        },
+        { "event": { "type": "tick", "at": 1069999 }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 1070000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } }
+      ]
+    },
+    {
+      "name": "goal_open_resumes: open 事件回到目标时目标会话同样顺延询问时刻",
+      "rule": { "mode": "goal" },
+      "steps": [
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "leave", "at": 1000 }, "expect": { "effects": [] } },
+        {
+          "event": { "type": "open", "at": 31000 },
+          "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "leftAt": null, "awayMs": 30000, "nextCheckInAt": 630000 } } }
+        }
+      ]
+    },
+    {
+      "name": "goal_grace_abandon: 目标会话离开超过宽限期记为放弃",
+      "rule": { "mode": "goal" },
+      "steps": [
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "leave", "at": 1000 }, "expect": { "effects": [] } },
+        {
+          "event": { "type": "tick", "at": 61000 },
+          "expect": {
+            "effects": [{ "type": "sessionEnded", "session": { "status": "abandoned", "endedAt": 1000 } }],
+            "runtime": { "session": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_keeps_prompt_check_in: open 事件保留 settle 产生的询问,丢弃 block",
+      "rule": { "mode": "goal" },
+      "steps": [
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "tick", "at": 600000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "open", "at": 650000 }, "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "awaitingAnswerSince": 600000 } } } },
+        { "event": { "type": "open", "at": 730000 }, "expect": { "effects": [{ "type": "promptCheckIn" }, { "type": "allow" }], "runtime": { "session": { "awaitingAnswerSince": 730000 } } } }
+      ]
+    },
+    {
+      "name": "open_after_silent_expiry_locked: 没有 tick 直接打开,到期的会话被结算并按锁定期拦截",
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        {
+          "event": { "type": "open", "at": 400000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "status": "expired", "endedAt": 300000 } },
+              { "type": "block", "reason": "lockout" }
+            ],
+            "runtime": { "session": null, "lockedUntil": 2100000 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "open_after_silent_expiry_no_lockout: 锁定期为 0 时,结算后直接进守门页",
+      "rule": { "lockoutMin": 0 },
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        {
+          "event": { "type": "open", "at": 400000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "status": "expired", "endedAt": 300000 } },
+              { "type": "gate" }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "emergency_unlock_friction_day_rollover: 摩擦模式每天 1 次,跨本地日后重新计数",
+      "ctx": { "deviceId": "dev-test", "tzOffsetMin": 480 },
+      "rule": { "durationOptionsMin": [5], "lockoutMin": 60, "strictness": "friction" },
+      "steps": [
+        { "event": { "type": "startTime", "at": 56400000, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        {
+          "event": { "type": "tick", "at": 56700000 },
+          "expect": { "effects": [{ "type": "sessionEnded", "session": { "status": "expired" } }, { "type": "block", "reason": "expired" }], "runtime": { "lockedUntil": 60300000 } }
+        },
+        {
+          "event": { "type": "emergencyUnlock", "at": 56760000, "sessionId": "e1" },
+          "expect": {
+            "effects": [{ "type": "allow" }],
+            "runtime": {
+              "session": { "id": "e1", "mode": "time", "emergency": true, "deadlineAt": 57060000, "status": "active" },
+              "lockedUntil": null,
+              "emergencyDay": "1970-01-01",
+              "emergencyUsed": 1
+            }
+          }
+        },
+        {
+          "event": { "type": "tick", "at": 57060000 },
+          "expect": {
+            "effects": [{ "type": "sessionEnded", "session": { "id": "e1", "status": "expired", "emergency": true } }, { "type": "block", "reason": "expired" }],
+            "runtime": { "session": null, "lockedUntil": 60660000 }
+          }
+        },
+        {
+          "event": { "type": "emergencyUnlock", "at": 57100000, "sessionId": "e2" },
+          "expect": { "effects": [{ "type": "rejected", "reason": "emergency_limit" }], "runtime": { "emergencyDay": "1970-01-01", "emergencyUsed": 1, "lockedUntil": 60660000 } }
+        },
+        {
+          "event": { "type": "emergencyUnlock", "at": 57700000, "sessionId": "e3" },
+          "expect": {
+            "effects": [{ "type": "allow" }],
+            "runtime": { "session": { "id": "e3", "deadlineAt": 58000000 }, "lockedUntil": null, "emergencyDay": "1970-01-02", "emergencyUsed": 1 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "emergency_unlock_relaxed_limit_three: 宽松模式每天 3 次",
+      "rule": { "durationOptionsMin": [5], "lockoutMin": 10, "strictness": "relaxed" },
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "tick", "at": 300000 }, "expect": { "effects": [{ "type": "sessionEnded", "session": { "status": "expired" } }, { "type": "block", "reason": "expired" }], "runtime": { "lockedUntil": 900000 } } },
+        { "event": { "type": "emergencyUnlock", "at": 310000, "sessionId": "e1" }, "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "deadlineAt": 610000 }, "emergencyUsed": 1 } } },
+        { "event": { "type": "tick", "at": 610000 }, "expect": { "effects": [{ "type": "sessionEnded", "session": { "status": "expired" } }, { "type": "block", "reason": "expired" }], "runtime": { "lockedUntil": 1210000 } } },
+        { "event": { "type": "emergencyUnlock", "at": 620000, "sessionId": "e2" }, "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "deadlineAt": 920000 }, "emergencyUsed": 2 } } },
+        { "event": { "type": "tick", "at": 920000 }, "expect": { "effects": [{ "type": "sessionEnded", "session": { "status": "expired" } }, { "type": "block", "reason": "expired" }], "runtime": { "lockedUntil": 1520000 } } },
+        { "event": { "type": "emergencyUnlock", "at": 930000, "sessionId": "e3" }, "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "deadlineAt": 1230000 }, "emergencyUsed": 3 } } },
+        { "event": { "type": "tick", "at": 1230000 }, "expect": { "effects": [{ "type": "sessionEnded", "session": { "status": "expired" } }, { "type": "block", "reason": "expired" }], "runtime": { "lockedUntil": 1830000 } } },
+        { "event": { "type": "emergencyUnlock", "at": 1240000, "sessionId": "e4" }, "expect": { "effects": [{ "type": "rejected", "reason": "emergency_limit" }], "runtime": { "emergencyUsed": 3, "session": null } } }
+      ]
+    },
+    {
+      "name": "emergency_not_allowed: 无法绕过模式不允许紧急解锁",
+      "rule": { "durationOptionsMin": [5], "strictness": "none" },
+      "steps": [
+        { "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "tick", "at": 300000 }, "expect": { "effects": [{ "type": "sessionEnded", "session": { "status": "expired" } }, { "type": "block", "reason": "expired" }], "runtime": { "lockedUntil": 2100000 } } },
+        { "event": { "type": "emergencyUnlock", "at": 310000, "sessionId": "e1" }, "expect": { "effects": [{ "type": "rejected", "reason": "emergency_not_allowed" }], "runtime": { "lockedUntil": 2100000 } } }
+      ]
+    },
+    {
+      "name": "emergency_not_locked: 没有被锁定时不能紧急解锁",
+      "steps": [
+        { "event": { "type": "emergencyUnlock", "at": 0, "sessionId": "e1" }, "expect": { "effects": [{ "type": "rejected", "reason": "not_locked" }] } }
+      ]
+    }
+  ],
+  "wakeCases": [
+    { "name": "没有会话也没有锁定", "runtime": { "ruleId": "r1" }, "expect": null },
+    {
+      "name": "时间控制取到期时间",
+      "runtime": { "ruleId": "r1", "session": { "id": "s1", "ruleId": "r1", "mode": "time", "startedAt": 1000, "deadlineAt": 901000, "status": "active" } },
+      "expect": 901000
+    },
+    {
+      "name": "时间控制已离开,宽限期结束早于到期",
+      "runtime": { "ruleId": "r1", "session": { "id": "s1", "ruleId": "r1", "mode": "time", "startedAt": 1000, "deadlineAt": 901000, "leftAt": 100000, "status": "active" } },
+      "expect": 160000
+    },
+    {
+      "name": "时间控制已离开,时间暂停:宽限期结束晚于原到期时间也只取宽限期结束",
+      "runtime": { "ruleId": "r1", "session": { "id": "s1", "ruleId": "r1", "mode": "time", "startedAt": 1000, "deadlineAt": 901000, "leftAt": 900000, "status": "active" } },
+      "expect": 960000
+    },
+    {
+      "name": "目标会话取下一次询问时刻",
+      "runtime": { "ruleId": "r1", "session": { "id": "s1", "ruleId": "r1", "mode": "goal", "nextCheckInAt": 600000, "status": "active" } },
+      "expect": 600000
+    },
+    {
+      "name": "目标会话等待回答时取重复提醒时刻",
+      "runtime": { "ruleId": "r1", "session": { "id": "s1", "ruleId": "r1", "mode": "goal", "nextCheckInAt": 600000, "awaitingAnswerSince": 600000, "status": "active" } },
+      "expect": 720000
+    },
+    {
+      "name": "目标会话已离开,宽限期结束最早",
+      "runtime": { "ruleId": "r1", "session": { "id": "s1", "ruleId": "r1", "mode": "goal", "nextCheckInAt": 600000, "leftAt": 1000, "status": "active" } },
+      "expect": 61000
+    },
+    {
+      "name": "目标会话已离开:询问计时暂停,只取宽限期结束",
+      "runtime": { "ruleId": "r1", "session": { "id": "s1", "ruleId": "r1", "mode": "goal", "nextCheckInAt": 600000, "awaitingAnswerSince": 600000, "leftAt": 700000, "status": "active" } },
+      "expect": 760000
+    },
+    {
+      "name": "目标会话已离开:到期的询问不会唤醒",
+      "runtime": { "ruleId": "r1", "session": { "id": "s1", "ruleId": "r1", "mode": "goal", "nextCheckInAt": 600000, "leftAt": 100000, "status": "active" } },
+      "expect": 160000
+    },
+    { "name": "只有锁定截止时间", "runtime": { "ruleId": "r1", "lockedUntil": 2701000 }, "expect": 2701000 }
+  ]
+}
