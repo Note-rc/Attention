@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createDefaultRule } from '@/core/constants'
 import type { GuardRule, GuardTarget } from '@/core/types'
 import { findTargetOwner, normalizeWebInput } from '@/core/webTarget'
+import { t } from '@/i18n'
 import { useAppState } from '@/ui/hooks'
 import Logo from '@/ui/Logo'
 import { parseOptionsHash } from '@/ui/optionsHash'
@@ -12,11 +13,7 @@ import StatsPanel from './StatsPanel'
 
 type Tab = 'rules' | 'stats' | 'settings'
 
-const TABS: Array<{ id: Tab; label: string }> = [
-  { id: 'rules', label: '规则' },
-  { id: 'stats', label: '统计' },
-  { id: 'settings', label: '设置' },
-]
+const TAB_IDS: Tab[] = ['rules', 'stats', 'settings']
 
 /**
  * rule: 编辑器里的规则
@@ -42,7 +39,7 @@ export default function App() {
   }
 
   const newRule = (host?: string): EditorSeed => {
-    const rule = createDefaultRule(crypto.randomUUID(), state?.deviceId ?? '', Date.now())
+    const rule = createDefaultRule(crypto.randomUUID(), state?.deviceId ?? '', Date.now(), t('options.defaultRuleName'))
     if (host) {
       const r = normalizeWebInput(host)
       if (r.ok) {
@@ -61,12 +58,12 @@ export default function App() {
     const candidate = { kind: 'web' as const, value: r.host, pathPrefix: r.pathPrefix }
     const owner = findTargetOwner(state.rules, candidate)
     if (owner) {
-      notify(`${r.host} 已经在规则「${owner.name}」里了`)
+      notify(t('options.alreadyIn', { host: r.host, rule: owner.name }))
       return null
     }
     const rule = state.rules.find((x) => x.id === ruleId && !x.deleted)
     if (!rule) {
-      notify('找不到要加入的规则,已改为新建规则')
+      notify(t('options.ruleMissing'))
       return newRule(host)
     }
     const addTarget: GuardTarget = { ...candidate, label: r.pathPrefix ? `${r.host}${r.pathPrefix}` : r.host, addedAt: Date.now() }
@@ -85,22 +82,22 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state])
 
-  if (!state) return <div className="shell muted">加载中…</div>
+  if (!state) return <div className="shell muted">{t('common.loading')}</div>
 
   return (
     <div className="shell">
       <header className="hero">
         <Logo size={52} />
         <div className="stack-sm">
-          <h1>专注守门人</h1>
-          <p className="muted">打开指定网站时先停一下:限时,或者写下这次要做什么。</p>
+          <h1>{t('app.name')}</h1>
+          <p className="muted">{t('app.tagline')}</p>
         </div>
       </header>
 
       <div className="tabs" role="tablist">
-        {TABS.map((t) => (
-          <button type="button" role="tab" key={t.id} aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
-            {t.label}
+        {TAB_IDS.map((id) => (
+          <button type="button" role="tab" key={id} aria-selected={tab === id} onClick={() => setTab(id)}>
+            {t(`tab.${id}`)}
           </button>
         ))}
       </div>

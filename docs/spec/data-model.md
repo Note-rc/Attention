@@ -56,7 +56,6 @@ interface GuardTarget {
  * graceLeaveSec: 离开目标后会话保留的宽限秒数;离开期间会话暂停,回来接着算,超过才结束
  * maxNotDoneCount: 连续“还没完成”达到多少次后升级提醒
  * strictness: 绕过强度(none 无法绕过 / friction 摩擦解锁 / relaxed 宽松)
- * pendingChange: 待生效的放宽改动(收紧立即生效,放宽需等冷静期到 effectiveAt 才应用)
  */
 interface GuardRule extends SyncMeta {
   id: string
@@ -71,7 +70,6 @@ interface GuardRule extends SyncMeta {
   graceLeaveSec: number
   maxNotDoneCount: number
   strictness: 'none' | 'friction' | 'relaxed'
-  pendingChange?: { patch: Partial<GuardRule>; effectiveAt: number }
 }
 ```
 
@@ -94,8 +92,10 @@ interface GuardRule extends SyncMeta {
  * leftAt: 用户离开目标的时间戳,在目标内时为空
  * awayMs: 已经回来的离开累计时长(毫秒),统计使用时长时要扣掉;从没离开过为空
  * emergency: 是否为紧急解锁产生的会话
+ * targetValue: 触发本次会话的目标标识(网站域名或应用包名),统计按它展示;旧数据或事件没带时没有这个字段
+ * targetLabel: 触发目标的展示名(网站为域名,应用为应用名),统计里直接显示;没有时展示 targetValue
  * checkIns: 询问记录(时间与回答)
- * status: 会话状态(active / completed / expired / abandoned)
+ * status: 会话状态(active 进行中 / ended 用户自己结束 / expired 时间到被拦截)
  */
 interface Session extends SyncMeta {
   id: string
@@ -111,16 +111,20 @@ interface Session extends SyncMeta {
   leftAt?: number
   awayMs?: number
   emergency?: boolean
+  targetValue?: string
+  targetLabel?: string
   checkIns: { at: number; answer: 'done' | 'notYet' | 'giveUp' }[]
-  status: 'active' | 'completed' | 'expired' | 'abandoned'
+  status: 'active' | 'ended' | 'expired'
 }
 ```
 
 状态含义:
 
-- `completed`:时间控制会话在到期前离开超过宽限期,或目标会话回答“完成了”
-- `expired`:时间控制会话到期
-- `abandoned`:目标会话回答“放弃”,或离开超过宽限期仍未回答完成
+- `active`:进行中
+- `ended`:用户自己结束的:离开超过宽限期,或目标会话回答“完成了”或“放弃”,或规则被停用、删除而中止。系统不区分“完成”和“放弃”,因为那是用户自己说的,无法验证
+- `expired`:时间控制会话到期,被拦截
+
+旧版本的 `completed` 和 `abandoned` 统一当作 `ended`:读取本地数据和导入文件时转换。
 
 ## 运行态(仅本设备)
 
@@ -145,13 +149,9 @@ interface RuleRuntime {
 
 ```ts
 /**
- * cooldownMin: 放宽规则的冷静期(分钟),默认 10,0 表示不设冷静期
- * pendingCooldown: 待生效的冷静期缩短(缩短冷静期本身也属于放宽)
  * notificationsEnabled: 是否允许系统通知兜底
  */
 interface Settings extends SyncMeta {
-  cooldownMin: number
-  pendingCooldown?: { value: number; effectiveAt: number }
   notificationsEnabled: boolean
 }
 ```
@@ -164,13 +164,12 @@ interface Settings extends SyncMeta {
 - `ESCALATE_MIN_INTERVAL_MIN` = 1:升级提醒时询问间隔缩短的下限(分钟)
 - `EMERGENCY_UNLOCK_MIN` = 5:紧急解锁给出的时长(分钟)
 - `EMERGENCY_LIMIT_PER_DAY`:none 为 0,friction 为 1,relaxed 为 3
-- `DEFAULT_COOLDOWN_MIN` = 10
 
 新规则默认值:`mode=ask`、`defaultDurationMin=15`、`durationOptionsMin=[5,10,15,30]`、`lockoutMin=30`、`checkInIntervalMin=15`、`graceLeaveSec=600`、`maxNotDoneCount=3`、`strictness=friction`、`enabled=true`。
 
 ## 数据分类
 
 - **可同步**:规则(参数、web 和 android 目标)、全局设置、已结束的会话(只增不改)
-- **仅本设备**:iOS 和鸿蒙的目标(token 不含应用信息,不可跨设备复用)、运行态(进行中会话、锁定、紧急解锁计数)、本机的 `pendingChange` 倒计时
+- **仅本设备**:iOS 和鸿蒙的目标(token 不含应用信息,不可跨设备复用)、运行态(进行中会话、锁定、紧急解锁计数)
 
 首期不做同步,但所有实体都带 `SyncMeta`,JSON 导入导出走与同步相同的合并规则(见 `merge.md`)。

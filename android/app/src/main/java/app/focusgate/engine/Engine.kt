@@ -18,26 +18,23 @@ import app.focusgate.core.FsmResult
 import app.focusgate.core.GOAL_MIN_LENGTH
 import app.focusgate.core.GateEffect
 import app.focusgate.core.GuardRule
+import app.focusgate.core.GuardTarget
 import app.focusgate.core.LeaveEvent
 import app.focusgate.core.OpenEvent
 import app.focusgate.core.PromptCheckInEffect
 import app.focusgate.core.RejectedEffect
 import app.focusgate.core.ReturnEvent
-import app.focusgate.core.RuleEditContext
 import app.focusgate.core.RuleRuntime
 import app.focusgate.core.Session
 import app.focusgate.core.SessionEndedEffect
 import app.focusgate.core.SessionStatus
 import app.focusgate.core.Settings
-import app.focusgate.core.SettingsEditContext
 import app.focusgate.core.StartGoalEvent
 import app.focusgate.core.StartTimeEvent
 import app.focusgate.core.SuggestLeaveEffect
 import app.focusgate.core.TargetKind
 import app.focusgate.core.TickEvent
 import app.focusgate.core.allowedCheckInOptions
-import app.focusgate.core.applyDuePending
-import app.focusgate.core.applyDueSettings
 import app.focusgate.core.createDefaultSettings
 import app.focusgate.core.emergencyLimitPerDay
 import app.focusgate.core.isActiveRule
@@ -46,8 +43,6 @@ import app.focusgate.core.mergeRules
 import app.focusgate.core.mergeSessions
 import app.focusgate.core.mergeSettings
 import app.focusgate.core.nextWakeAt
-import app.focusgate.core.planRuleEdit
-import app.focusgate.core.planSettingsEdit
 import app.focusgate.core.resolveRuleForPackage
 import app.focusgate.core.step
 import app.focusgate.core.usedMs
@@ -253,11 +248,18 @@ class Engine(
 
     // ---------------------------------------------------------------- 会话命令
 
-    suspend fun startTime(ruleId: String, durationMin: Int): CmdResult =
-        command(ruleId) { w, rule -> stepRule(w, rule, StartTimeEvent(w.now, newId(), durationMin)) }
+    /** packageName 是这次实际打开的应用,会话里记下它,统计按应用名展示 */
+    suspend fun startTime(ruleId: String, durationMin: Int, packageName: String? = null): CmdResult =
+        command(ruleId) { w, rule ->
+            val target = androidTargetOf(rule, packageName)
+            stepRule(w, rule, StartTimeEvent(w.now, newId(), durationMin, target?.value, target?.label ?: target?.value))
+        }
 
-    suspend fun startGoal(ruleId: String, goalText: String, intervalMin: Int): CmdResult =
-        command(ruleId) { w, rule -> stepRule(w, rule, StartGoalEvent(w.now, newId(), goalText, intervalMin)) }
+    suspend fun startGoal(ruleId: String, goalText: String, intervalMin: Int, packageName: String? = null): CmdResult =
+        command(ruleId) { w, rule ->
+            val target = androidTargetOf(rule, packageName)
+            stepRule(w, rule, StartGoalEvent(w.now, newId(), goalText, intervalMin, target?.value, target?.label ?: target?.value))
+        }
 
     suspend fun answer(ruleId: String, answer: CheckInAnswer): CmdResult =
         command(ruleId) { w, rule -> stepRule(w, rule, AnswerEvent(w.now, answer)) }
@@ -269,8 +271,11 @@ class Engine(
             stepRule(w, rule, FinishEvent(w.now, answer))
         }
 
-    suspend fun emergencyUnlock(ruleId: String): CmdResult =
-        command(ruleId) { w, rule -> stepRule(w, rule, EmergencyUnlockEvent(w.now, newId())) }
+    suspend fun emergencyUnlock(ruleId: String, packageName: String? = null): CmdResult =
+        command(ruleId) { w, rule ->
+            val target = androidTargetOf(rule, packageName)
+            stepRule(w, rule, EmergencyUnlockEvent(w.now, newId(), target?.value, target?.label ?: target?.value))
+        }
 
     // ---------------------------------------------------------------- 配置命令
 
@@ -279,23 +284,27 @@ class Engine(
             is ValidateResult.Fail -> SaveRuleResult.Fail(v.error, v.detail)
             is ValidateResult.Ok -> {
                 val current = w.rules.firstOrNull { it.id == v.rule.id }
-                val planned = planRuleEdit(current, v.rule, w.now, RuleEditContext(w.deviceId, w.settings.cooldownMin))
+                val edited = v.rule.copy(updatedAt = w.now, deviceId = w.deviceId)
+                // 没有任何实际变化时保留原样,避免无意义地刷新 updatedAt
+                val unchanged = current != null && edited.copy(updatedAt = current.updatedAt, deviceId = current.deviceId) == current
+                val saved = current.takeIf { unchanged } ?: edited
                 if (current != null) {
-                    w.rules = w.rules.map { if (it.id == planned.id) planned else it }.toMutableList()
+                    w.rules = w.rules.map { if (it.id == saved.id) saved else it }.toMutableList()
                 } else {
-                    w.rules.add(planned)
+                    w.rules.add(saved)
                 }
-                w.dirty = true
+                if (!unchanged) w.dirty = true
+                // 修改立即生效:规则被停用或删除时,结束它的进行中会话并撤销拦截
                 reconcileRuntime(w)
-                SaveRuleResult.Ok(planned)
+                SaveRuleResult.Ok(saved)
             }
         }
     }
 
     suspend fun saveSettings(draft: Settings): SaveSettingsResult = serial { w ->
-        if (draft.cooldownMin !in 0..120) return@serial SaveSettingsResult.Fail("invalid_value")
-        val next = planSettingsEdit(w.settings, draft, w.now, SettingsEditContext(w.deviceId))
-        if (next !== w.settings) {
+        var next = w.settings
+        if (draft.notificationsEnabled != next.notificationsEnabled) {
+            next = next.copy(notificationsEnabled = draft.notificationsEnabled, updatedAt = w.now, deviceId = w.deviceId)
             w.settings = next
             w.dirty = true
         }
@@ -306,9 +315,9 @@ class Engine(
         val payload = ExportPayload(
             version = 1,
             exportedAt = w.now,
-            rules = w.rules.map { it.copy(pendingChange = null) },
+            rules = w.rules.toList(),
             sessions = w.sessions.toList(),
-            settings = w.settings.copy(pendingCooldown = null),
+            settings = w.settings,
         )
         FocusJsonPretty.encodeToString(ExportPayload.serializer(), payload)
     }
@@ -323,10 +332,9 @@ class Engine(
         }
         if (data.version != 1) return@serial ImportResult.Fail("invalid_json")
 
-        val ctx = RuleEditContext(w.deviceId, w.settings.cooldownMin)
-        w.rules = mergeRules(w.rules, data.rules, w.now, ctx).toMutableList()
+        w.rules = mergeRules(w.rules, data.rules).toMutableList()
         w.sessions = mergeSessions(w.sessions, data.sessions).toMutableList()
-        data.settings?.let { w.settings = mergeSettings(w.settings, it, w.now) }
+        data.settings?.let { w.settings = mergeSettings(w.settings, it) }
         w.dirty = true
         reconcileRuntime(w)
         ImportResult.Ok(data.rules.size, data.sessions.size)
@@ -339,7 +347,6 @@ class Engine(
             val now = clock.now()
             val w = Work(load(now), now)
             if (needsInitialSave) w.dirty = true
-            applyDue(w)
             settleAll(w)
             val result = fn(w)
             commit(w)
@@ -373,30 +380,19 @@ class Engine(
         }
     }
 
+    /**
+     * 这次实际打开的应用对应规则里的哪个目标;包名没传或不在规则里时返回空。
+     * 只有一个应用的规则,没传包名也能确定是它
+     */
+    private fun androidTargetOf(rule: GuardRule, packageName: String?): GuardTarget? {
+        val android = rule.targets.filter { it.kind == TargetKind.ANDROID }
+        return android.firstOrNull { it.value == packageName } ?: if (packageName == null) android.singleOrNull() else null
+    }
+
     private fun activeRule(w: Work, ruleId: String): GuardRule? =
         w.rules.firstOrNull { it.id == ruleId && isActiveRule(it) }
 
     private fun ctx(w: Work) = FsmContext(w.deviceId, clock.tzOffsetMin())
-
-    /** 应用已到生效时间的待生效改动 */
-    private fun applyDue(w: Work) {
-        val settings = applyDueSettings(w.settings, w.now)
-        if (settings !== w.settings) {
-            w.settings = settings
-            w.dirty = true
-        }
-        var changed = false
-        val rules = w.rules.map { rule ->
-            val next = applyDuePending(rule, w.now)
-            if (next !== rule) changed = true
-            next
-        }
-        if (changed) {
-            w.rules = rules.toMutableList()
-            w.dirty = true
-            reconcileRuntime(w)
-        }
-    }
 
     /** 规则被禁用、删除或不存在时,结束它的进行中会话并清除运行态 */
     private fun reconcileRuntime(w: Work) {
@@ -408,7 +404,7 @@ class Engine(
                 w.sessions.add(
                     s.copy(
                         awaitingAnswerSince = null,
-                        status = SessionStatus.COMPLETED,
+                        status = SessionStatus.ENDED,
                         endedAt = w.now,
                         updatedAt = w.now,
                         deviceId = w.deviceId,
@@ -524,13 +520,11 @@ class Engine(
     private fun computeWake(w: Work): Long? {
         val candidates = mutableListOf<Long>()
         for (rule in w.rules) {
-            rule.pendingChange?.let { candidates += it.effectiveAt }
             val rt = w.runtime[rule.id]
             if (rt != null && isActiveRule(rule)) {
                 nextWakeAt(rt, rule)?.let { candidates += it }
             }
         }
-        w.settings.pendingCooldown?.let { candidates += it.effectiveAt }
         val earliest = candidates.minOrNull() ?: return null
         return maxOf(earliest, w.now + MIN_WAKE_DELAY_MS)
     }

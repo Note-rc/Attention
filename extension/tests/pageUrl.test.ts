@@ -9,11 +9,11 @@ const BASE = 'chrome-extension://abc/gate.html'
 describe('pageUrl', () => {
   it('原始地址带查询串和锚点也能原样取回', () => {
     const target = 'https://www.youtube.com/watch?v=abc&t=10s&list=x#frag'
-    const href = buildPageUrl(BASE, 'r1', target, { ended: 'completed' })
+    const href = buildPageUrl(BASE, 'r1', target, { ended: 'ended' })
     const p = parsePageParams(href)
     expect(p.ruleId).toBe('r1')
     expect(p.url).toBe(target)
-    expect(p.extra.get('ended')).toBe('completed')
+    expect(p.extra.get('ended')).toBe('ended')
     expect(p.extra.has('rule')).toBe(false)
   })
 

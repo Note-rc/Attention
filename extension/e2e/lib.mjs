@@ -47,7 +47,7 @@ export async function launch(extensionDir) {
   const executablePath = process.env.CHROME_PATH ?? DEFAULT_CHROME
   if (!fs.existsSync(executablePath)) throw new Error(`找不到 Chrome:${executablePath},可以用 CHROME_PATH 指定`)
   if (!fs.existsSync(path.join(extensionDir, 'manifest.json'))) throw new Error(`没有构建产物:${extensionDir}`)
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'focus-gate-e2e-'))
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'attention-e2e-'))
   const browser = await puppeteer.launch({
     executablePath,
     headless: true,
@@ -57,6 +57,8 @@ export async function launch(extensionDir) {
       '--no-first-run',
       '--no-default-browser-check',
       '--window-size=1200,800',
+      // 界面语言默认跟随浏览器,断言都按中文写,所以固定浏览器为中文
+      '--lang=zh-CN',
     ],
   })
   const swTarget = await browser.waitForTarget((t) => t.type() === 'service_worker' && t.url().endsWith('/background.js'), {

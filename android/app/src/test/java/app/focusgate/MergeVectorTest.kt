@@ -1,7 +1,6 @@
 package app.focusgate
 
 import app.focusgate.core.GuardRule
-import app.focusgate.core.RuleEditContext
 import app.focusgate.core.Session
 import app.focusgate.core.Settings
 import app.focusgate.core.mergeRules
@@ -11,11 +10,9 @@ import app.focusgate.core.pickNewer
 import app.focusgate.core.SyncMeta
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -45,13 +42,10 @@ class MergeVectorTest {
     fun mergeRules向量() = runAll("mergeRules", vector["ruleCases"]!!.jsonArray) { c ->
         val local = c["local"]!!.jsonArray.map { decode<GuardRule>(buildRule(baseRule, it.jsonObject)) }
         val remote = c["remote"]!!.jsonArray.map { decode<GuardRule>(buildRule(baseRule, it.jsonObject)) }
-        val ctxJson = c["ctx"]!!.jsonObject
-        val ctx = RuleEditContext(ctxJson["deviceId"]!!.jsonPrimitive.content, ctxJson["cooldownMin"]!!.jsonPrimitive.int)
-        val now = c["now"]!!.jsonPrimitive.long
-        val result = mergeRules(local, remote, now, ctx)
+        val result = mergeRules(local, remote)
         expectSubset(JsonArray(c["expect"]!!.jsonArray.map { buildRule(JsonObject(emptyMap()), it.jsonObject) }), encode(result))
         // 幂等:再合并一次同样的远端数据,结果不变
-        assertEquals("幂等", result, mergeRules(result, remote, now + 1, ctx))
+        assertEquals("幂等", result, mergeRules(result, remote))
     }
 
     @Test
@@ -67,7 +61,7 @@ class MergeVectorTest {
     fun mergeSettings向量() = runAll("mergeSettings", vector["settingsCases"]!!.jsonArray) { c ->
         val local = decode<Settings>(buildSettings(baseSettings, c["local"]!!.jsonObject))
         val remote = decode<Settings>(buildSettings(baseSettings, c["remote"]!!.jsonObject))
-        expectSubset(c["expect"]!!, encode(mergeSettings(local, remote, c["now"]!!.jsonPrimitive.long)))
+        expectSubset(c["expect"]!!, encode(mergeSettings(local, remote)))
     }
 
     private data class Meta(

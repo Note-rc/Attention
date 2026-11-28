@@ -17,9 +17,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.focusgate.Graph
+import app.focusgate.R
 import app.focusgate.core.FinishAnswer
 import app.focusgate.core.GuardRule
 import app.focusgate.core.Session
@@ -68,8 +70,8 @@ fun ActiveSessionCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(rule.name, style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Badge(if (session.mode == SessionMode.TIME) "时间控制" else "计划目标")
-                    if (away) Badge("已暂停", Tone.WARN) else Badge("使用中", Tone.OK)
+                    Badge(stringResource(if (session.mode == SessionMode.TIME) R.string.mode_time else R.string.mode_goal))
+                    if (away) Badge(stringResource(R.string.session_paused), Tone.WARN) else Badge(stringResource(R.string.session_in_use), Tone.OK)
                 }
             }
         }
@@ -79,36 +81,38 @@ fun ActiveSessionCard(
             val deadline = session.deadlineAt ?: now
             val remaining = deadline - (session.leftAt ?: now)
             HighlightBox {
-                Text("剩余", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.session_remaining), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(formatCountdown(remaining), style = CountdownTextStyle, fontSize = 40.sp, color = MaterialTheme.colorScheme.onSurface)
             }
             val hint = if (awayLeftMs != null) {
-                "现在不在「${rule.name}」的应用里,计时已暂停。${formatCountdown(awayLeftMs)} 内没回来,这次会话就结束。"
+                stringResource(R.string.session_away_time, rule.name, formatCountdown(awayLeftMs))
+            } else if (rule.lockoutMin > 0) {
+                stringResource(R.string.session_time_hint_lock, formatMinutes(rule.lockoutMin))
             } else {
-                "离开应用或锁屏时计时会暂停。用完后" +
-                    (if (rule.lockoutMin > 0) "锁定 ${formatMinutes(rule.lockoutMin)}。" else "拦截当次。")
+                stringResource(R.string.session_time_hint_nolock)
             }
             Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             HighlightBox {
-                Text("目标", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.session_goal_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(session.goalText.orEmpty(), style = MaterialTheme.typography.titleMedium)
             }
             val next = session.nextCheckInAt
             val status = when {
                 awayLeftMs != null -> {
                     val pausedLeft = (next ?: session.leftAt!!) - session.leftAt!!
-                    "现在不在「${rule.name}」的应用里,询问计时已暂停(还剩 ${formatCountdown(pausedLeft)})。" +
-                        "${formatCountdown(awayLeftMs)} 内没回来,这次会话按放弃结束。"
+                    stringResource(R.string.session_away_goal, rule.name, formatCountdown(pausedLeft), formatCountdown(awayLeftMs))
                 }
-                session.awaitingAnswerSince != null -> "正在等你回答:完成了吗?"
-                next != null -> "已使用 ${formatCountdown(usedMs(session, now))},下次询问 ${formatClock(next)}(还有 ${formatCountdown(next - now)})"
-                else -> "已使用 ${formatCountdown(usedMs(session, now))}"
+                session.awaitingAnswerSince != null -> stringResource(R.string.session_awaiting)
+                next != null -> stringResource(R.string.session_next_check, formatCountdown(usedMs(session, now)), formatClock(next), formatCountdown(next - now))
+                else -> stringResource(R.string.session_used, formatCountdown(usedMs(session, now)))
             }
             Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                Button(onClick = { finish(FinishAnswer.DONE, "已记为完成") }, modifier = Modifier.weight(1f).height(48.dp)) { Text("完成了") }
-                OutlinedButton(onClick = { finish(FinishAnswer.GIVE_UP, "已放弃这个目标") }, modifier = Modifier.weight(1f).height(48.dp)) { Text("放弃") }
+                val doneMessage = stringResource(R.string.session_marked_done)
+                val giveUpMessage = stringResource(R.string.session_gave_up)
+                Button(onClick = { finish(FinishAnswer.DONE, doneMessage) }, modifier = Modifier.weight(1f).height(48.dp)) { Text(stringResource(R.string.common_done)) }
+                OutlinedButton(onClick = { finish(FinishAnswer.GIVE_UP, giveUpMessage) }, modifier = Modifier.weight(1f).height(48.dp)) { Text(stringResource(R.string.common_give_up)) }
             }
         }
     }

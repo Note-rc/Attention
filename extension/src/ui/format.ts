@@ -1,4 +1,5 @@
 import type { SessionStatus } from '@/core/types'
+import { t } from '@/i18n'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -11,17 +12,17 @@ export function formatCountdown(ms: number): string {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`
 }
 
-/** 分钟数转中文,如 90 -> 1 小时 30 分钟 */
+/** 分钟数转可读文字,如 90 -> 1 小时 30 分钟 / 1 h 30 min */
 export function formatMinutes(min: number): string {
-  if (min < 60) return `${min} 分钟`
+  if (min < 60) return t('fmt.minutes', { n: min })
   const h = Math.floor(min / 60)
   const m = min % 60
-  return m === 0 ? `${h} 小时` : `${h} 小时 ${m} 分钟`
+  return m === 0 ? t('fmt.hours', { h }) : t('fmt.hoursMinutes', { h, m })
 }
 
-/** 秒数转中文 */
+/** 秒数转可读文字 */
 export function formatSeconds(sec: number): string {
-  if (sec < 60) return `${sec} 秒`
+  if (sec < 60) return t('fmt.seconds', { n: sec })
   return formatMinutes(Math.round(sec / 60))
 }
 
@@ -37,18 +38,15 @@ export function formatDateTime(ts: number): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${formatClock(ts)}`
 }
 
-export const STATUS_LABEL: Record<SessionStatus, string> = {
-  active: '进行中',
-  completed: '已完成',
-  expired: '时间到',
-  abandoned: '已放弃',
+/** 会话状态的展示文字 */
+export function statusLabel(status: SessionStatus): string {
+  return t(`status.${status}`)
 }
 
 export const STATUS_BADGE: Record<SessionStatus, string> = {
   active: 'badge-primary',
-  completed: 'badge-ok',
+  ended: 'badge-ok',
   expired: 'badge-warn',
-  abandoned: 'badge-danger',
 }
 
 /** 网址取主机和路径,用于简短展示 */

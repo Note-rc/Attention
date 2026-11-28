@@ -234,6 +234,59 @@ describe('engine', () => {
     })
   })
 
+  describe('会话记录触发的网站', () => {
+    const sessionOf = async () => (await env.engine.snapshot()).runtime.r1?.session
+
+    it('时间控制:带上网址时记下域名', async () => {
+      await addRule()
+      await env.engine.startTime('r1', 15, 'https://www.youtube.com/watch?v=abc')
+      expect(await sessionOf()).toMatchObject({ targetValue: 'youtube.com', targetLabel: 'youtube.com' })
+    })
+
+    it('计划目标:记下命中的网站', async () => {
+      await addRule({ mode: 'goal' })
+      await env.engine.startGoal('r1', '看完这个教程就走', 10, 'https://m.youtube.com/')
+      expect(await sessionOf()).toMatchObject({ targetValue: 'youtube.com' })
+    })
+
+    it('规则里有路径范围时,记下最具体的那个', async () => {
+      await addRule({
+        targets: [
+          { kind: 'web', value: 'youtube.com', addedAt: 0 },
+          { kind: 'web', value: 'youtube.com', pathPrefix: '/shorts', label: 'youtube.com/shorts', addedAt: 0 },
+        ],
+      })
+      await env.engine.startTime('r1', 15, 'https://www.youtube.com/shorts/abc')
+      expect(await sessionOf()).toMatchObject({ targetValue: 'youtube.com', targetLabel: 'youtube.com/shorts' })
+    })
+
+    it('没带网址或网址不在规则里时不记录', async () => {
+      await addRule()
+      await env.engine.startTime('r1', 15)
+      const s = await sessionOf()
+      expect(s?.targetValue).toBeUndefined()
+      expect(s?.targetLabel).toBeUndefined()
+    })
+
+    it('紧急解锁的会话也记下网站', async () => {
+      await addRule()
+      await env.engine.startTime('r1', 5, 'https://youtube.com/')
+      env.clock.t += 5 * MIN
+      await env.engine.tick()
+      await env.engine.emergencyUnlock('r1', 'https://youtube.com/')
+      expect(await sessionOf()).toMatchObject({ emergency: true, targetValue: 'youtube.com' })
+    })
+
+    it('记录会随会话进入历史', async () => {
+      await addRule()
+      await env.engine.startTime('r1', 5, 'https://youtube.com/')
+      env.clock.t += 5 * MIN
+      await env.engine.tick()
+      const { sessions } = await env.engine.snapshot()
+      expect(sessions[0]).toMatchObject({ status: 'expired', targetValue: 'youtube.com' })
+    })
+  })
+
   describe('计划目标', () => {
     beforeEach(async () => {
       await addRule({ mode: 'goal', maxNotDoneCount: 2 })
@@ -281,11 +334,11 @@ describe('engine', () => {
       await env.engine.tick()
       expect(await env.engine.answer('r1', 'done')).toMatchObject({ ok: true, suggestLeave: false })
       expect(env.platform.navigations.at(-1)?.url).toBe(
-        `${EXT}gate.html?rule=r1&ended=completed&url=https://www.youtube.com/watch?v=abc&t=1`,
+        `${EXT}gate.html?rule=r1&ended=ended&url=https://www.youtube.com/watch?v=abc&t=1`,
       )
       const snap = await env.engine.snapshot()
       expect(snap.sessions).toHaveLength(1)
-      expect(snap.sessions[0]).toMatchObject({ status: 'completed', goalText: '看完那个教程' })
+      expect(snap.sessions[0]).toMatchObject({ status: 'ended', goalText: '看完那个教程' })
       expect(snap.runtime.r1).toBeUndefined()
     })
 
@@ -303,7 +356,7 @@ describe('engine', () => {
       await env.engine.startGoal('r1', '看完那个教程', 10)
       expect(await env.engine.answer('r1', 'done')).toMatchObject({ ok: false, error: 'no_prompt' })
       expect(await env.engine.finish('r1', 'done')).toMatchObject({ ok: true })
-      expect((await env.engine.snapshot()).sessions[0]).toMatchObject({ status: 'completed', checkIns: [] })
+      expect((await env.engine.snapshot()).sessions[0]).toMatchObject({ status: 'ended', checkIns: [] })
     })
 
     it('页面状态:不在会话中返回空', async () => {
@@ -350,8 +403,6 @@ describe('engine', () => {
       await env.engine.guardTab(7, 'https://example.com/')
       await env.engine.guardTab(8, `${EXT}gate.html?rule=r1&url=${URL_YT}`)
       await env.engine.saveRule(ruleDraft({ enabled: false }))
-      env.clock.t += 24 * 60 * MIN // 停用属于放宽改动,等冷静期过后才生效
-      await env.engine.tick()
       ytTab(9)
       await env.engine.guardTab(9, URL_YT)
       expect(env.platform.navigations).toEqual([])
@@ -386,7 +437,7 @@ describe('engine', () => {
       await env.engine.tick()
       const snap = await env.engine.snapshot()
       expect(snap.runtime.r1).toBeUndefined()
-      expect(snap.sessions[0].status).toBe('completed')
+      expect(snap.sessions[0].status).toBe('ended')
       expect(env.platform.dnr[0].action).toMatchObject({ type: 'redirect' })
     })
 
@@ -466,7 +517,7 @@ describe('engine', () => {
         await env.engine.tick()
         const snap = await env.engine.snapshot()
         expect(snap.runtime.r1).toBeUndefined()
-        expect(snap.sessions[0].status).toBe('completed')
+        expect(snap.sessions[0].status).toBe('ended')
       })
 
       it('拿不到窗口焦点信息时,当前标签页仍算在使用', async () => {
@@ -574,49 +625,85 @@ describe('engine', () => {
     })
   })
 
-  describe('规则修改与冷静期', () => {
-    it('放宽修改进入冷静期,到点后生效并唤醒', async () => {
+  describe('规则修改', () => {
+    it('放宽和收紧都立即生效', async () => {
       await addRule()
-      const res = await env.engine.saveRule(ruleDraft({ lockoutMin: 0 }))
-      expect(res.ok && res.rule.pendingChange).toBeDefined()
-      expect(env.platform.wake).toBe(env.clock.t + 10 * MIN)
-
-      let snap = await env.engine.snapshot()
-      expect(snap.rules[0].lockoutMin).toBe(30)
-
-      env.clock.t += 10 * MIN
-      await env.engine.tick()
-      snap = await env.engine.snapshot()
-      expect(snap.rules[0].lockoutMin).toBe(0)
-      expect(snap.rules[0].pendingChange).toBeUndefined()
+      const loosen = await env.engine.saveRule(ruleDraft({ lockoutMin: 0 }))
+      expect(loosen).toMatchObject({ ok: true })
+      expect((await env.engine.snapshot()).rules[0].lockoutMin).toBe(0)
       expect(env.platform.wake).toBeNull()
-    })
 
-    it('收紧立即生效', async () => {
-      await addRule()
       await env.engine.saveRule(ruleDraft({ lockoutMin: 60 }))
       expect((await env.engine.snapshot()).rules[0].lockoutMin).toBe(60)
     })
 
-    it('冷静期后禁用规则:结束进行中的会话并撤销拦截', async () => {
+    it('没有实际变化时不刷新更新时间', async () => {
+      await addRule()
+      const before = (await env.engine.snapshot()).rules[0]
+      env.clock.t += MIN
+      await env.engine.saveRule(ruleDraft())
+      expect((await env.engine.snapshot()).rules[0].updatedAt).toBe(before.updatedAt)
+    })
+
+    it('停用规则:立即结束进行中的会话并撤销拦截', async () => {
       await addRule()
       await env.engine.startTime('r1', 30)
       await env.engine.saveRule(ruleDraft({ enabled: false }))
-      expect((await env.engine.snapshot()).runtime.r1.session).toBeDefined()
-      env.clock.t += 10 * MIN
-      await env.engine.tick()
       const snap = await env.engine.snapshot()
       expect(snap.runtime.r1).toBeUndefined()
       expect(snap.sessions).toHaveLength(1)
       expect(env.platform.dnr).toEqual([])
     })
 
-    it('冷静期时长本身也是放宽项', async () => {
+    it('删除规则:立即结束进行中的会话', async () => {
+      await addRule()
+      await env.engine.startTime('r1', 30)
+      await env.engine.saveRule(ruleDraft({ deleted: true }))
+      const snap = await env.engine.snapshot()
+      expect(snap.runtime.r1).toBeUndefined()
+      expect(env.platform.dnr).toEqual([])
+    })
+
+    it('设置只有通知开关,且立即生效', async () => {
       const st = (await env.engine.snapshot()).settings
-      const res = await env.engine.saveSettings({ ...st, cooldownMin: 0 })
-      expect(res.ok && res.settings.pendingCooldown).toBeDefined()
-      expect(res.ok && res.settings.cooldownMin).toBe(10)
-      expect(await env.engine.saveSettings({ ...st, cooldownMin: -1 })).toMatchObject({ ok: false })
+      expect('cooldownMin' in st).toBe(false)
+      const res = await env.engine.saveSettings({ ...st, notificationsEnabled: !st.notificationsEnabled })
+      expect(res.ok && res.settings.notificationsEnabled).toBe(!st.notificationsEnabled)
+    })
+
+    it('旧版本的已完成和已放弃会话在读取时都按自己结束处理', async () => {
+      await addRule()
+      const old = (id: string, status: string) => ({
+        id,
+        ruleId: 'r1',
+        mode: 'goal',
+        startedAt: 1,
+        endedAt: 2,
+        checkIns: [],
+        status,
+        deviceId: 'dev',
+        schemaVersion: 1,
+        updatedAt: 3,
+        deleted: false,
+      })
+      env.kv.data.sessions = [old('s1', 'completed'), old('s2', 'abandoned'), old('s3', 'expired')]
+      const snap = await env.makeEngine().snapshot()
+      expect(snap.sessions.map((s) => s.status)).toEqual(['ended', 'ended', 'expired'])
+    })
+
+    it('旧版本留下的冷静期数据在读取时被丢弃', async () => {
+      await addRule()
+      const rules = env.kv.data.rules as Array<Record<string, unknown>>
+      const settings = env.kv.data.settings as Record<string, unknown>
+      rules[0].pendingChange = { patch: { lockoutMin: 0 }, effectiveAt: env.clock.t + MIN }
+      settings.cooldownMin = 10
+      settings.pendingCooldown = { value: 0, effectiveAt: env.clock.t + MIN }
+
+      const snap = await env.makeEngine().snapshot()
+      expect(snap.rules[0].lockoutMin).toBe(30)
+      expect('pendingChange' in snap.rules[0]).toBe(false)
+      expect('cooldownMin' in snap.settings).toBe(false)
+      expect('pendingCooldown' in snap.settings).toBe(false)
     })
   })
 
@@ -656,7 +743,7 @@ describe('engine', () => {
       expect((await env.engine.snapshot()).rules).toHaveLength(1)
     })
 
-    it('导入的放宽修改同样要经过冷静期', async () => {
+    it('导入时更新的一方整条记录覆盖,放宽的改动立即生效', async () => {
       await addRule()
       const { json } = await env.engine.exportData()
       const data = JSON.parse(json)
@@ -665,8 +752,48 @@ describe('engine', () => {
       data.rules[0].deviceId = 'zzz'
       await env.engine.importData(JSON.stringify(data))
       const snap = await env.engine.snapshot()
-      expect(snap.rules[0].lockoutMin).toBe(30)
-      expect(snap.rules[0].pendingChange).toBeDefined()
+      expect(snap.rules[0].lockoutMin).toBe(0)
+    })
+
+    it('旧版本导出的会话状态在导入时转换为自己结束', async () => {
+      const t = env.clock.t
+      const old = (id: string, status: string) => ({
+        id,
+        ruleId: 'r1',
+        mode: 'goal',
+        startedAt: t - 2,
+        endedAt: t - 1,
+        checkIns: [],
+        status,
+        deviceId: 'chrome-1',
+        schemaVersion: 1,
+        updatedAt: t,
+        deleted: false,
+      })
+      const data = { version: 1, rules: [], sessions: [old('s1', 'completed'), old('s2', 'abandoned')] }
+      expect(await env.engine.importData(JSON.stringify(data))).toMatchObject({ ok: true, sessions: 2 })
+      const snap = await env.engine.snapshot()
+      expect(snap.sessions.map((s) => s.status)).toEqual(['ended', 'ended'])
+    })
+
+    it('旧版本导出的冷静期字段在导入时被丢弃', async () => {
+      await addRule()
+      const { json } = await env.engine.exportData()
+      const data = JSON.parse(json)
+      data.rules[0].lockoutMin = 5
+      data.rules[0].updatedAt += 1000
+      data.rules[0].deviceId = 'zzz'
+      data.rules[0].pendingChange = { patch: { lockoutMin: 0 }, effectiveAt: 1 }
+      data.settings.cooldownMin = 10
+      data.settings.pendingCooldown = { value: 0, effectiveAt: 1 }
+      data.settings.updatedAt += 1000
+      data.settings.deviceId = 'zzz'
+      await env.engine.importData(JSON.stringify(data))
+      const snap = await env.engine.snapshot()
+      expect(snap.rules[0].lockoutMin).toBe(5)
+      expect('pendingChange' in snap.rules[0]).toBe(false)
+      expect('cooldownMin' in snap.settings).toBe(false)
+      expect('pendingCooldown' in snap.settings).toBe(false)
     })
   })
 

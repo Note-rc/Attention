@@ -34,15 +34,6 @@ export type RuleMode = 'time' | 'goal' | 'ask'
 export type Strictness = 'none' | 'friction' | 'relaxed'
 
 /**
- * patch: 待生效的字段改动
- * effectiveAt: 生效时间戳
- */
-export interface PendingChange {
-  patch: Partial<GuardRule>
-  effectiveAt: number
-}
-
-/**
  * id: 规则唯一标识
  * name: 规则名称,如“短视频”“资讯”
  * targets: 受控目标列表,同一规则下的多个目标共用同一套设置
@@ -55,7 +46,6 @@ export interface PendingChange {
  * graceLeaveSec: 离开目标后会话保留的宽限秒数;离开期间会话暂停,回来接着算,超过才结束
  * maxNotDoneCount: 连续“还没完成”达到多少次后升级提醒
  * strictness: 绕过强度(none 无法绕过 / friction 摩擦解锁 / relaxed 宽松)
- * pendingChange: 待生效的放宽改动(收紧立即生效,放宽需等冷静期到 effectiveAt 才应用)
  */
 export interface GuardRule extends SyncMeta {
   id: string
@@ -70,11 +60,10 @@ export interface GuardRule extends SyncMeta {
   graceLeaveSec: number
   maxNotDoneCount: number
   strictness: Strictness
-  pendingChange?: PendingChange
 }
 
 export type CheckInAnswer = 'done' | 'notYet' | 'giveUp'
-export type SessionStatus = 'active' | 'completed' | 'expired' | 'abandoned'
+export type SessionStatus = 'active' | 'ended' | 'expired'
 
 /**
  * at: 回答时间戳
@@ -90,6 +79,8 @@ export interface CheckInRecord {
  * ruleId: 所属规则
  * mode: 本次会话模式
  * startedAt: 开始时间戳
+ * targetValue: 触发本次会话的目标(域名或包名),旧数据没有
+ * targetLabel: 触发目标的展示名(网站为域名,应用为应用名),旧数据没有
  * endedAt: 结束时间戳(进行中为空)
  * deadlineAt: 时间控制的到期时间戳(目标模式为空);只在使用时流逝,离开期间暂停,返回时顺延
  * goalText: 本次目标文本
@@ -100,13 +91,15 @@ export interface CheckInRecord {
  * awayMs: 已经回来的离开累计时长(毫秒),统计使用时长时要扣掉;从没离开过为空
  * emergency: 是否为紧急解锁产生的会话
  * checkIns: 询问记录(时间与回答)
- * status: 会话状态(active / completed / expired / abandoned)
+ * status: 会话状态(active 进行中 / ended 用户自己结束 / expired 时间到被拦截)
  */
 export interface Session extends SyncMeta {
   id: string
   ruleId: string
   mode: 'time' | 'goal'
   startedAt: number
+  targetValue?: string
+  targetLabel?: string
   endedAt?: number
   deadlineAt?: number
   goalText?: string
@@ -136,22 +129,9 @@ export interface RuleRuntime {
 }
 
 /**
- * value: 待生效的冷静期(分钟)
- * effectiveAt: 生效时间戳
- */
-export interface PendingCooldown {
-  value: number
-  effectiveAt: number
-}
-
-/**
- * cooldownMin: 放宽规则的冷静期(分钟),默认 10,0 表示不设冷静期
- * pendingCooldown: 待生效的冷静期缩短(缩短冷静期本身也属于放宽)
  * notificationsEnabled: 是否允许系统通知兜底
  */
 export interface Settings extends SyncMeta {
-  cooldownMin: number
-  pendingCooldown?: PendingCooldown
   notificationsEnabled: boolean
 }
 
@@ -166,16 +146,25 @@ export interface FsmContext {
   tzOffsetMin: number
 }
 
+/**
+ * targetValue: 这次打开的目标(域名或包名),可为空
+ * targetLabel: 目标的展示名,可为空
+ */
+export interface SessionTarget {
+  targetValue?: string
+  targetLabel?: string
+}
+
 export type FsmEvent =
   | { type: 'open'; at: number }
-  | { type: 'startTime'; at: number; sessionId: string; durationMin: number }
-  | { type: 'startGoal'; at: number; sessionId: string; goalText: string; intervalMin: number }
+  | ({ type: 'startTime'; at: number; sessionId: string; durationMin: number } & SessionTarget)
+  | ({ type: 'startGoal'; at: number; sessionId: string; goalText: string; intervalMin: number } & SessionTarget)
   | { type: 'tick'; at: number }
   | { type: 'answer'; at: number; answer: CheckInAnswer }
   | { type: 'finish'; at: number; answer: 'done' | 'giveUp' }
   | { type: 'leave'; at: number }
   | { type: 'return'; at: number }
-  | { type: 'emergencyUnlock'; at: number; sessionId: string }
+  | ({ type: 'emergencyUnlock'; at: number; sessionId: string } & SessionTarget)
 
 export type RejectReason =
   | 'locked'

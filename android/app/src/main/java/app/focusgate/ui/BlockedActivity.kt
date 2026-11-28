@@ -32,11 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import app.focusgate.Graph
+import app.focusgate.R
 import app.focusgate.core.SessionMode
 import app.focusgate.core.Strictness
 import app.focusgate.engine.AppClock
@@ -118,7 +120,7 @@ class BlockedActivity : ComponentActivity() {
 
     private fun unlock() {
         lifecycleScope.launch {
-            when (val r = Graph.engine.emergencyUnlock(ruleId)) {
+            when (val r = Graph.engine.emergencyUnlock(ruleId, packageName0.ifEmpty { null })) {
                 is CmdResult.Ok -> finishAndRemoveTask()
                 is CmdResult.Fail -> {
                     error = errorText(r)
@@ -152,8 +154,8 @@ class BlockedActivity : ComponentActivity() {
                 !loaded -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) { CircularProgressIndicator() }
                 current == null -> HeroCard {
                     BrandMark(48.dp)
-                    Text("规则已不存在", style = MaterialTheme.typography.headlineSmall)
-                    PrimaryButton("回桌面", ::leave)
+                    Text(stringResource(R.string.blocked_rule_gone), style = MaterialTheme.typography.headlineSmall)
+                    PrimaryButton(stringResource(R.string.blocked_home), ::leave)
                 }
                 else -> Content(current, now)
             }
@@ -172,7 +174,7 @@ class BlockedActivity : ComponentActivity() {
             BrandMark(48.dp)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Badge(info.ruleName, Tone.DANGER)
-                Text(if (locked) "这会儿先不看了" else "本次时间已用完", style = MaterialTheme.typography.headlineSmall)
+                Text(stringResource(if (locked) R.string.blocked_title_locked else R.string.blocked_title_expired), style = MaterialTheme.typography.headlineSmall)
             }
 
             if (locked) {
@@ -183,27 +185,31 @@ class BlockedActivity : ComponentActivity() {
                         fontSize = 64.sp,
                         textAlign = TextAlign.Center,
                     )
-                    Text("${formatClock(lockedUntil)} 解除锁定", style = MaterialTheme.typography.bodySmall, color = muted)
+                    Text(stringResource(R.string.blocked_unlock_at, formatClock(lockedUntil)), style = MaterialTheme.typography.bodySmall, color = muted)
                 }
             } else {
-                Banner("锁定已结束。想继续用,请重新设定时间或目标。", Tone.OK)
+                Banner(stringResource(R.string.blocked_lock_ended), Tone.OK)
             }
 
             info.last?.let { last ->
-                val what = if (last.mode == SessionMode.GOAL) "目标「${last.goalText.orEmpty()}」" else "时间控制"
-                Banner("上一次:$what · ${statusLabel(last.status)}")
+                val what = if (last.mode == SessionMode.GOAL) {
+                    stringResource(R.string.blocked_last_goal, last.goalText.orEmpty())
+                } else {
+                    stringResource(R.string.mode_time)
+                }
+                Banner(stringResource(R.string.blocked_last, what, statusLabel(last.status)))
             }
             error?.let { Banner(it, Tone.DANGER) }
 
-            if (!locked) PrimaryButton("重新设定", ::retry)
+            if (!locked) PrimaryButton(stringResource(R.string.blocked_reset), ::retry)
             if (locked) {
-                PrimaryButton("回桌面", ::leave)
+                PrimaryButton(stringResource(R.string.blocked_home), ::leave)
             } else {
                 TextButton(
                     onClick = ::leave,
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.textButtonColors(contentColor = muted),
-                ) { Text("回桌面") }
+                ) { Text(stringResource(R.string.blocked_home)) }
             }
 
             if (canEmergency) {
@@ -214,13 +220,13 @@ class BlockedActivity : ComponentActivity() {
                         onClick = { if (info.strictness == Strictness.FRICTION) confirmAt = AppClock.now() + FRICTION_SECONDS * 1000L else unlock() },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.textButtonColors(contentColor = muted),
-                    ) { Text("我有急事,紧急解锁 5 分钟") }
-                    Text("今天还能用 ${info.emergencyLeft} 次", style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                    ) { Text(stringResource(R.string.blocked_emergency)) }
+                    Text(stringResource(R.string.blocked_emergency_left, info.emergencyLeft), style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 } else {
                     val left = maxOf(0L, (wait - now + 999) / 1000)
-                    Text("真的有必要吗?深呼吸,等 $FRICTION_SECONDS 秒再决定。", style = MaterialTheme.typography.bodySmall, color = muted)
+                    Text(stringResource(R.string.blocked_friction_hint, FRICTION_SECONDS), style = MaterialTheme.typography.bodySmall, color = muted)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { confirmAt = null }, modifier = Modifier.weight(1f)) { Text("算了") }
+                        OutlinedButton(onClick = { confirmAt = null }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.common_cancel)) }
                         Button(
                             onClick = ::unlock,
                             enabled = left == 0L,
@@ -229,12 +235,12 @@ class BlockedActivity : ComponentActivity() {
                                 contentColor = MaterialTheme.colorScheme.onError,
                             ),
                             modifier = Modifier.weight(1f),
-                        ) { Text(if (left > 0) "确认解锁($left)" else "确认解锁") }
+                        ) { Text(if (left > 0) stringResource(R.string.blocked_confirm_wait, left.toInt()) else stringResource(R.string.blocked_confirm)) }
                     }
                 }
             }
             if (locked && info.strictness == Strictness.NONE) {
-                Text("这条规则设置为不可绕过。", style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                Text(stringResource(R.string.blocked_no_bypass), style = MaterialTheme.typography.bodySmall, color = muted, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
             }
         }
     }

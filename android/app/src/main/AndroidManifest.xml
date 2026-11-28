@@ -29,6 +29,7 @@
     <application
         android:name=".App"
         android:allowBackup="false"
+        android:localeConfig="@xml/locales_config"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
@@ -80,7 +81,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="持续检测前台应用并准点触发守门提醒" />
+                android:value="Keeps watching the foreground app and triggers pause screens and check-ins on time" />
         </service>
 
         <receiver

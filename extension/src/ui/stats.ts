@@ -5,18 +5,12 @@ import type { Session } from '@/core/types'
 /**
  * count: 打开次数(会话数)
  * minutes: 总使用分钟数
- * goalTotal: 已结束的目标会话数
- * goalDone: 其中完成的目标会话数
  * expired: 超时被拦截的次数
- * abandoned: 放弃的次数
  */
 export interface Totals {
   count: number
   minutes: number
-  goalTotal: number
-  goalDone: number
   expired: number
-  abandoned: number
 }
 
 /**
@@ -36,10 +30,10 @@ function durationMs(s: Session, now: number): number {
 }
 
 function emptyTotals(): Totals {
-  return { count: 0, minutes: 0, goalTotal: 0, goalDone: 0, expired: 0, abandoned: 0 }
+  return { count: 0, minutes: 0, expired: 0 }
 }
 
-/** 汇总一组会话。进行中的会话按 now 计时,但不计入完成率 */
+/** 汇总一组会话。进行中的会话按 now 计时 */
 export function totalsOf(sessions: Session[], now: number): Totals {
   const t = emptyTotals()
   let ms = 0
@@ -47,11 +41,6 @@ export function totalsOf(sessions: Session[], now: number): Totals {
     t.count++
     ms += durationMs(s, now)
     if (s.status === 'expired') t.expired++
-    if (s.status === 'abandoned') t.abandoned++
-    if (s.mode === 'goal' && (s.status === 'completed' || s.status === 'abandoned')) {
-      t.goalTotal++
-      if (s.status === 'completed') t.goalDone++
-    }
   }
   t.minutes = Math.round(ms / MINUTE_MS)
   return t
@@ -84,4 +73,32 @@ export function dailyBuckets(sessions: Session[], now: number, tzOffsetMin: numb
 export function withinDays(sessions: Session[], now: number, tzOffsetMin: number, days: number): Session[] {
   const first = localDayKey(now - (days - 1) * DAY_MS, tzOffsetMin)
   return sessions.filter((s) => localDayKey(s.startedAt, tzOffsetMin) >= first)
+}
+
+/** 会话触发时记下的网站(域名或 域名/路径),旧数据没有记录时为 undefined */
+export function targetNameOf(s: Session): string | undefined {
+  return s.targetLabel ?? s.targetValue
+}
+
+/**
+ * key: 分组依据(targetValue,没记录时为空串)
+ * name: 展示用的网站名,没记录时为 undefined
+ */
+export interface TargetTotals extends Totals {
+  key: string
+  name?: string
+}
+
+/** 按网站分组汇总,用时多的排前面;没记录网站的旧会话单独归为一组(key 为空串) */
+export function perTargetTotals(sessions: Session[], now: number): TargetTotals[] {
+  const groups = new Map<string, { name?: string; list: Session[] }>()
+  for (const s of sessions) {
+    const key = s.targetValue ?? ''
+    const g = groups.get(key) ?? { name: targetNameOf(s), list: [] }
+    g.list.push(s)
+    groups.set(key, g)
+  }
+  return [...groups.entries()]
+    .map(([key, g]) => ({ key, name: g.name, ...totalsOf(g.list, now) }))
+    .sort((a, b) => b.minutes - a.minutes || b.count - a.count)
 }

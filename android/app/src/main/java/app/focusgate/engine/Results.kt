@@ -23,7 +23,7 @@ val CmdResult.isOk: Boolean get() = this is CmdResult.Ok
 
 /** 保存规则的结果 */
 sealed interface SaveRuleResult {
-    /** rule: 保存后的规则(放宽的改动在 pendingChange 里) */
+    /** rule: 保存后的规则 */
     data class Ok(val rule: GuardRule) : SaveRuleResult
     data class Fail(val error: ValidationError, val detail: String? = null) : SaveRuleResult
 }

@@ -17,6 +17,7 @@ import type {
   RejectReason,
   RuleRuntime,
   Session,
+  SessionTarget,
 } from './types'
 
 // 会话状态机,纯函数。规范见 docs/spec/session-fsm.md。
@@ -56,6 +57,14 @@ function finish(
   ctx: FsmContext,
 ): Session {
   return touch({ ...omit(session, 'awaitingAnswerSince'), status, endedAt }, at, ctx)
+}
+
+/** 会话里记录触发它的目标,没有时不写字段(保持与旧数据同形) */
+function targetFields(event: SessionTarget): SessionTarget {
+  return {
+    ...(event.targetValue ? { targetValue: event.targetValue } : {}),
+    ...(event.targetLabel ? { targetLabel: event.targetLabel } : {}),
+  }
 }
 
 function withoutSession(rt: RuleRuntime): RuleRuntime {
@@ -120,10 +129,10 @@ function settle(
 
     if (s.mode === 'time') {
       if (s.leftAt !== undefined) {
-        // 离开期间时间暂停,不会到期;只有宽限期结束会让会话以完成收场,结束时刻是离开的那一刻
+        // 离开期间时间暂停,不会到期;只有宽限期结束会让会话结束,结束时刻是离开的那一刻
         if (leaveEnd <= at) {
           rt = withoutSession(rt)
-          effects.push({ type: 'sessionEnded', session: finish(s, 'completed', s.leftAt, at, ctx) })
+          effects.push({ type: 'sessionEnded', session: finish(s, 'ended', s.leftAt, at, ctx) })
         }
       } else {
         const deadline = s.deadlineAt ?? Infinity
@@ -139,10 +148,10 @@ function settle(
         }
       }
     } else if (s.leftAt !== undefined) {
-      // 离开期间询问计时暂停;宽限期结束按放弃收场,结束时刻是离开的那一刻
+      // 离开期间询问计时暂停;宽限期结束会话就结束,结束时刻是离开的那一刻
       if (leaveEnd <= at) {
         rt = withoutSession(rt)
-        effects.push({ type: 'sessionEnded', session: finish(s, 'abandoned', s.leftAt, at, ctx) })
+        effects.push({ type: 'sessionEnded', session: finish(s, 'ended', s.leftAt, at, ctx) })
       }
     } else {
       const nextCheckInAt = s.nextCheckInAt ?? Infinity
@@ -207,6 +216,7 @@ export function step(
           ruleId: rule.id,
           mode: 'time',
           startedAt: at,
+          ...targetFields(event),
           deadlineAt: at + event.durationMin * MINUTE_MS,
         },
         ctx,
@@ -226,6 +236,7 @@ export function step(
           ruleId: rule.id,
           mode: 'goal',
           startedAt: at,
+          ...targetFields(event),
           goalText: event.goalText.trim(),
           checkInIntervalMin: event.intervalMin,
           nextCheckInAt: at + event.intervalMin * MINUTE_MS,
@@ -242,8 +253,7 @@ export function step(
       const base: Session = { ...omit(s, 'awaitingAnswerSince'), checkIns }
 
       if (event.answer === 'done' || event.answer === 'giveUp') {
-        const status = event.answer === 'done' ? 'completed' : 'abandoned'
-        const ended = finish(base, status, at, at, ctx)
+        const ended = finish(base, 'ended', at, at, ctx)
         return {
           runtime: withoutSession(rt),
           effects: [...effects, { type: 'sessionEnded', session: ended }],
@@ -269,10 +279,9 @@ export function step(
     case 'finish': {
       const s = rt.session
       if (!s || s.mode !== 'goal') return reject('no_goal_session')
-      const status = event.answer === 'done' ? 'completed' : 'abandoned'
       return {
         runtime: withoutSession(rt),
-        effects: [...effects, { type: 'sessionEnded', session: finish(s, status, at, at, ctx) }],
+        effects: [...effects, { type: 'sessionEnded', session: finish(s, 'ended', at, at, ctx) }],
       }
     }
 
@@ -305,6 +314,7 @@ export function step(
           ruleId: rule.id,
           mode: 'time',
           startedAt: at,
+          ...targetFields(event),
           deadlineAt: at + EMERGENCY_UNLOCK_MIN * MINUTE_MS,
           emergency: true,
         },

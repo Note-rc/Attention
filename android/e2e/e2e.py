@@ -8,6 +8,7 @@ Android 端到端测试:在模拟器上用真实的无障碍服务、真实的�
 时间用调试广播快进,所以整个流程只要几分钟;界面操作都是真实的触摸事件。
 """
 import os
+import re
 import sys
 import time
 
@@ -20,12 +21,16 @@ from lib import (
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 R = Results()
 PIN = "1234"
+# 角标只剩一个倒计时,形如 09:58 或 1:02:03
+BADGE_RE = re.compile(r"^(?:(\d+):)?(\d+):(\d+)$")
 
 
 def setup():
     print("安装应用并开启无障碍服务")
     adb("install", "-r", "-g", os.path.join(ROOT, "app/build/outputs/apk/debug/app-debug.apk"))
     adb("install", "-r", os.path.join(ROOT, "testtarget/build/outputs/apk/debug/testtarget-debug.apk"))
+    # 脚本按中文界面找文字:应用跟随系统语言,这里把本应用固定为简体中文(Android 13 以上的按应用语言设置)
+    shell(f"cmd locale set-app-locales {APP} --locales zh-CN", check=False)
     shell(f"settings put secure enabled_accessibility_services {lib.SERVICE}")
     shell("settings put secure accessibility_enabled 1")
     shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS", check=False)
@@ -69,7 +74,7 @@ def scenario_time():
     R.check("时间控制规则不显示模式切换", not lib.has_text("计划目标"))
     tap_text("开始 15 分钟")
     R.check("开始后回到目标应用", wait_top("testtarget") and wait_text("TARGET-PAGE-A"))
-    R.check("目标应用上方出现倒计时角标", bool(wait_overlay(lambda o: (o.get("badge") or "").startswith("剩余"))))
+    R.check("目标应用上方出现倒计时角标", bool(wait_overlay(lambda o: bool(BADGE_RE.match(o.get("badge") or "")))))
     lib.screenshot("02-badge-time")
     rt = runtime()
     R.check("会话已创建且为时间控制", bool(rt and rt["session"]["mode"] == "time" and rt["session"]["status"] == "active"))
@@ -79,7 +84,7 @@ def scenario_time():
     R.check("应用内跳转不会重复弹出守门页", "SecondActivity" in top_activity() and not lib.has_text("要打开"))
 
     advance(minutes=15)
-    R.check("到期后弹出拦截页", wait_top("BlockedActivity") and wait_text("这会儿先不看了"))
+    R.check("到期后弹出拦截页", wait_top("BlockedActivity") and wait_text("现在先休息一下"))
     lib.screenshot("03-blocked")
     s = sessions()
     R.check("会话记为超时", bool(s) and s[-1]["status"] == "expired")
@@ -144,7 +149,7 @@ def scenario_goal():
     tap_text("开始", exact=True)
     R.check("开始后回到目标应用", wait_top("testtarget"))
     o = wait_overlay(lambda o: bool(o.get("badge")))
-    R.check("角标显示目标和下次询问倒计时", bool(o) and "后询问" in o["badge"], str(o))
+    R.check("角标只显示下次询问的倒计时,不带目标文字", bool(o) and bool(BADGE_RE.match(o["badge"] or "")), str(o))
     lib.screenshot("05-badge-goal")
     s = runtime()["session"]
     R.check("会话保存了目标和询问间隔", s["goalText"] == "write weekly report" and s["checkInIntervalMin"] == 5)
@@ -172,8 +177,8 @@ def scenario_goal():
     advance(minutes=2)
     wait_overlay(lambda o: o.get("card") == "目标完成了吗?")
     tap_overlay("完成了")
-    R.check("回答完成后会话结束为已完成", wait_gone("目标完成了吗?") and sessions()[-1]["status"] == "completed")
-    R.check("结束后重新显示守门页并提示已完成", wait_text("上一个目标已完成"))
+    R.check("回答完成后会话结束", wait_gone("目标完成了吗?") and sessions()[-1]["status"] == "ended")
+    R.check("结束后重新显示守门页并提示已结束", wait_text("上一个目标已结束"))
     lib.screenshot("08-gate-after-done")
 
     print("  — 建议离开后结束并离开")
@@ -195,7 +200,7 @@ def scenario_goal():
     tap_overlay("结束并离开")
     time.sleep(1.5)
     R.check("结束并离开后回到桌面", "testtarget" not in top_activity() and "GateActivity" not in top_activity(), top_activity())
-    R.check("会话记为已放弃", sessions()[-1]["status"] == "abandoned")
+    R.check("放弃后会话同样记为自己结束", sessions()[-1]["status"] == "ended")
 
 
 def scenario_presence():
@@ -220,18 +225,25 @@ def scenario_presence():
     home()
     advance(seconds=61)
     time.sleep(1)
-    R.check("超过宽限期会话结束为已完成", runtime() is None and sessions()[-1]["status"] == "completed")
+    R.check("超过宽限期会话结束", runtime() is None and sessions()[-1]["status"] == "ended")
     R.check("没有进入锁定期", not (runtime() or {}).get("lockedUntil"))
     launch_target()
     R.check("之后再打开重新守门", wait_text("要打开「测试目标」吗?"))
 
 
+def badge_value_minutes(badge):
+    """角标文字 mm:ss 或 h:mm:ss 里的整分钟数(含小时);不是倒计时格式返回 None"""
+    m = BADGE_RE.match(badge or "")
+    if not m:
+        return None
+    hours = int(m.group(1) or 0)
+    return hours * 60 + int(m.group(2))
+
+
 def goal_badge_minutes():
-    """读取目标角标上的倒计时分钟数,例如“clean the desk· 02:58 后询问”返回 2;没有返回 None"""
-    import re
-    o = wait_overlay(lambda o: "后询问" in (o.get("badge") or ""), timeout=6)
-    m = re.search(r"(\d+):(\d+) 后询问", (o or {}).get("badge") or "")
-    return int(m.group(1)) if m else None
+    """读取目标角标上的倒计时分钟数,例如角标是 02:58 就返回 2;没有角标返回 None"""
+    o = wait_overlay(lambda o: bool(BADGE_RE.match(o.get("badge") or "")), timeout=6)
+    return badge_value_minutes((o or {}).get("badge"))
 
 
 def start_goal(text, minutes=5):
@@ -258,7 +270,7 @@ def scenario_goalpause():
     advance(minutes=10)
     time.sleep(1.5)
     R.check("离开期间不会发询问通知", notification_count() == 0)
-    R.check("离开期间会话还在,没有被放弃", runtime() is not None and runtime()["session"]["status"] == "active")
+    R.check("离开期间会话还在,没有被结束", runtime() is not None and runtime()["session"]["status"] == "active")
     launch_target()
     R.check("切回来直接继续,不重新守门", wait_top("testtarget") and not lib.has_text("要打开"))
     R.check("角标显示还剩约 3 分钟,不是已经过期", goal_badge_minutes() in (2, 3), str(goal_badge_minutes()))
@@ -267,7 +279,7 @@ def scenario_goalpause():
     o = wait_overlay(lambda o: o.get("card") == "目标完成了吗?")
     R.check("用满剩余时间后才弹出询问", bool(o), str(o))
     tap_overlay("完成了")
-    R.check("回答完成后会话结束", runtime() is None and sessions()[-1]["status"] == "completed")
+    R.check("回答完成后会话结束", runtime() is None and sessions()[-1]["status"] == "ended")
 
     # 锁屏
     fresh(mode="goal", grace=1800)
@@ -284,7 +296,7 @@ def scenario_goalpause():
     R.check("亮屏回到目标,会话保留", runtime() is not None and runtime()["session"].get("leftAt") is None)
     R.check("息屏的时间没有被算进去", goal_badge_minutes() in (3, 4), str(goal_badge_minutes()))
 
-    # 离开超过宽限期:会话按放弃结束,使用时长不含离开
+    # 离开超过宽限期:会话结束,使用时长不含离开
     fresh(mode="goal", grace=60)
     start_goal("clean the desk")
     advance(minutes=2)
@@ -292,16 +304,14 @@ def scenario_goalpause():
     advance(minutes=3)
     time.sleep(1)
     last = sessions()[-1]
-    R.check("离开超过宽限期按放弃结束", runtime() is None and last["status"] == "abandoned")
+    R.check("离开超过宽限期会话结束", runtime() is None and last["status"] == "ended")
     R.check("结束时刻取离开那一刻,不含宽限期", last["endedAt"] == last["leftAt"], str(last))
 
 
 def badge_minutes():
-    """读取角标上的剩余分钟数,例如“剩余 09:58”返回 9;没有角标返回 None"""
-    o = wait_overlay(lambda o: (o.get("badge") or "").startswith("剩余"), timeout=6)
-    if not o:
-        return None
-    return int(o["badge"].split()[1].split(":")[0])
+    """读取角标上的剩余分钟数,例如角标是 09:58 就返回 9;没有角标返回 None"""
+    o = wait_overlay(lambda o: bool(BADGE_RE.match(o.get("badge") or "")), timeout=6)
+    return badge_value_minutes((o or {}).get("badge"))
 
 
 def scenario_pause():
@@ -377,7 +387,7 @@ def scenario_pause():
         time.sleep(2)
         advance(minutes=3)
         time.sleep(1)
-        R.check("锁屏超过宽限期会话以完成收场", runtime() is None and sessions()[-1]["status"] == "completed")
+        R.check("锁屏超过宽限期会话结束", runtime() is None and sessions()[-1]["status"] == "ended")
         shell("input keyevent KEYCODE_WAKEUP")
         time.sleep(1)
         unlock_pin()
@@ -438,7 +448,7 @@ def scenario_sessioncard():
     lib.screenshot("13-session-goal")
     tap_text("完成了", exact=True)
     time.sleep(1.5)
-    R.check("点完成了结束会话并记为已完成", runtime() is None and sessions()[-1]["status"] == "completed")
+    R.check("点完成了结束会话", runtime() is None and sessions()[-1]["status"] == "ended")
     R.check("会话结束后卡片消失", wait_gone("write weekly report"))
 
     fresh(mode="goal", grace=600)
@@ -453,7 +463,7 @@ def scenario_sessioncard():
     wait_text("clean the desk")
     tap_text("放弃", exact=True)
     time.sleep(1.5)
-    R.check("点放弃结束会话并记为已放弃", runtime() is None and sessions()[-1]["status"] == "abandoned")
+    R.check("点放弃结束会话", runtime() is None and sessions()[-1]["status"] == "ended")
     R.check("放弃后没有进入锁定期", not (runtime() or {}).get("lockedUntil"))
 
 
@@ -503,7 +513,7 @@ def open_app():
 
 
 def scenario_config():
-    print("\n场景:配置界面 — 添加规则、选择应用、收紧立即生效、放宽进入冷静期、撤销")
+    print("\n场景:配置界面 — 添加规则、选择应用、收紧和放宽都立即生效、停用")
     home()
     reset()
     time.sleep(0.5)
@@ -550,40 +560,27 @@ def scenario_config():
     tap_text("保存", exact=True)
     time.sleep(1.2)
     r = rules()[0]
-    R.check("去掉最长档位立即生效", r["durationOptionsMin"] == [5, 10, 15] and not r.get("pendingChange"), str(r))
+    R.check("去掉最长档位立即生效", r["durationOptionsMin"] == [5, 10, 15], str(r))
 
-    print("  — 放宽要等冷静期")
+    print("  — 放宽同样立即生效")
     tap_text("编辑", exact=True)
     wait_text("编辑规则")
     scroll_to("宽松")
     tap_text("宽松", exact=True)
-    R.check("编辑页预览哪些改动会延后", wait_text("要等冷静期"))
-    lib.screenshot("13-config-delay-preview")
     tap_text("保存", exact=True)
     time.sleep(1.2)
     r = rules()[0]
-    R.check("放宽的改动进入待生效", bool(r.get("pendingChange")) and r["strictness"] == "friction" and r["pendingChange"]["patch"]["strictness"] == "relaxed", str(r))
-    R.check("列表显示冷静期倒计时和改动内容", wait_text("冷静期剩余") and lib.has_text("绕过强度改为宽松"))
-    lib.screenshot("14-config-pending")
-    tap_text("撤销这些改动", exact=True)
-    time.sleep(1.2)
-    R.check("撤销后待生效改动消失", not rules()[0].get("pendingChange"))
+    R.check("放宽的改动立即生效", r["strictness"] == "relaxed" and "pendingChange" not in r, str(r))
+    R.check("列表里没有冷静期或待生效提示", not lib.has_text("冷静期") and not lib.has_text("撤销这些改动"))
+    lib.screenshot("13-config-loosened")
 
-    print("  — 停用也是放宽")
+    print("  — 停用立即生效")
     tap_checkable()
     time.sleep(1.2)
     r = rules()[0]
-    R.check("停用进入待生效而不是立刻停用", r["enabled"] is True and bool(r.get("pendingChange")) and r["pendingChange"]["patch"]["enabled"] is False, str(r))
-    R.check("列表提示将停用这条规则", wait_text("停用这条规则"))
-    R.check("开关拨到关后标出仍在守门和停用倒计时", lib.has_text("仍在守门") and lib.has_text("已申请停用"))
-    lib.screenshot("14b-config-pending-disable")
-    launch_target()
-    R.check("冷静期内规则仍然守门", wait_text("要打开「测试目标」吗?"))
-    tap_text("不玩了,回桌面", exact=True)
-    time.sleep(1)
-    open_app()
-    advance(minutes=11)
-    R.check("冷静期过后规则停用", wait_text("已停用") and rules()[0]["enabled"] is False)
+    R.check("停用立即生效", r["enabled"] is False, str(r))
+    R.check("列表显示已停用", wait_text("已停用"))
+    lib.screenshot("14-config-disabled")
     launch_target()
     R.check("停用后不再守门", wait_top("testtarget") and not lib.has_text("要打开"))
     open_app()
@@ -593,16 +590,12 @@ def scenario_config():
     R.check("统计页显示汇总", wait_text("打开次数") and lib.has_text("近 7 天"))
     lib.screenshot("15-config-stats")
     tap_text("设置", exact=True)
-    R.check("设置页显示权限状态", wait_text("权限与保活") and lib.has_text("无障碍服务") and lib.has_text("放宽限制的冷静期"))
+    R.check("设置页显示权限状态", wait_text("权限与保活") and lib.has_text("无障碍服务") and not lib.has_text("冷静期"))
     R.check("无障碍已开启", lib.has_text("已开启"))
     lib.screenshot("16-config-settings")
-    scroll_to("无冷静期")  # 顶部有品牌头部,选项可能在导航栏下面,需要先滑上来
-    tap_text("无冷静期", exact=True)
-    time.sleep(1)
-    R.check("缩短冷静期本身也要等冷静期", bool(state()["settings"].get("pendingCooldown")) and state()["settings"]["cooldownMin"] == 10, str(state()["settings"]))
     tap_text("规则", exact=True)
     tap_text("删除", exact=True)
-    R.check("删除前要确认", wait_text("删除属于放宽改动"))
+    R.check("删除前要确认", wait_text("删除后立即停止守门"))
     tap_text("取消", exact=True)
     R.check("取消后规则还在", len(rules()) == 1)
 

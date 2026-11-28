@@ -1,4 +1,4 @@
-# 专注守门人:跨端规范
+# 注意力(Attention):跨端规范
 
 本目录是各端(Chrome、Android、iOS、鸿蒙)共同遵守的规范,是行为的唯一依据。各端用原生语言各自实现,用 `test-vectors/` 里的 JSON 保证行为一致。
 
@@ -6,7 +6,6 @@
 
 - `data-model.md`:数据模型、常量、数据分类(可同步 / 仅本设备)
 - `session-fsm.md`:会话状态机(事件、效果、转移规则、唤醒时间)
-- `rule-change.md`:规则修改的“收紧立即生效、放宽走冷静期”规则
 - `web-target.md`:网站目标的规范化、匹配、优先级与 Chrome 拦截规则映射
 - `merge.md`:多来源数据合并规则(JSON 导入,以及以后的同步)
 - `test-vectors/`:各端共用的测试向量,格式见该目录 `README.md`

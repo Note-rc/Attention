@@ -17,7 +17,7 @@ export default defineBackground(() => {
   })
 
   const safe = (task: Promise<unknown>) => {
-    task.catch((err) => console.error('[守门人]', err))
+    task.catch((err) => console.error('[Attention]', err))
   }
 
   // 每次启动都对账一遍:结算已到期的事件、重建拦截规则和闹钟
@@ -55,7 +55,7 @@ export default defineBackground(() => {
   // 页面、内容脚本发来的命令
   browser.runtime.onMessage.addListener((message: Message, _sender, sendResponse) => {
     handleMessage(engine, message).then(sendResponse, (err) => {
-      console.error('[守门人]', message.type, err)
+      console.error('[Attention]', message.type, err)
       sendResponse({ ok: false, error: 'internal', detail: String(err) })
     })
     return true

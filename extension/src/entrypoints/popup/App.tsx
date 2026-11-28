@@ -3,10 +3,12 @@ import { browser } from 'wxt/browser'
 import type { GuardRule, Session } from '@/core/types'
 import { findTargetOwner, isActiveRule, normalizeWebInput } from '@/core/webTarget'
 import { send } from '@/engine/messages'
+import { t } from '@/i18n'
 import { formatClock, formatCountdown, formatMinutes } from '@/ui/format'
 import { useAppState, useNow } from '@/ui/hooks'
 import Logo from '@/ui/Logo'
 import { buildOptionsHash } from '@/ui/optionsHash'
+import T from '@/ui/T'
 
 /** “加入守门”下拉框里代表新建规则的选项值 */
 const NEW_RULE = ''
@@ -45,7 +47,7 @@ export default function App() {
   const host = useCurrentHost()
   const [joinTarget, setJoinTarget] = useState(NEW_RULE)
 
-  if (!state) return <div className="popup muted">加载中…</div>
+  if (!state) return <div className="popup muted">{t('common.loading')}</div>
 
   const rules = state.rules.filter((r) => isActiveRule(r))
   const items = rules.flatMap((rule): Item[] => {
@@ -72,32 +74,34 @@ export default function App() {
       <div className="row-between">
         <div className="row">
           <Logo size={28} />
-          <h2>专注守门人</h2>
+          <h2>{t('app.name')}</h2>
         </div>
         <button type="button" className="btn btn-sm" onClick={() => openOptions()}>
-          管理规则
+          {t('popup.manage')}
         </button>
       </div>
 
       {items.length === 0 && (
-        <div className="banner">
-          {rules.length === 0 ? '还没有守门规则,先添加一个要控制的网站吧。' : '现在没有进行中的会话。'}
-        </div>
+        <div className="banner">{rules.length === 0 ? t('popup.noRules') : t('popup.noSession')}</div>
       )}
 
       {items.map((it) => (
         <div className="item" key={it.rule.id}>
           <div className="row-between">
             <b>{it.rule.name}</b>
-            {it.kind === 'locked' && <span className="badge badge-danger">锁定中</span>}
-            {it.kind === 'session' && it.session.mode === 'time' && <span className="badge badge-primary">时间控制</span>}
-            {it.kind === 'session' && it.session.mode === 'goal' && <span className="badge badge-primary">计划目标</span>}
+            {it.kind === 'locked' && <span className="badge badge-danger">{t('popup.locked')}</span>}
+            {it.kind === 'session' && it.session.mode === 'time' && <span className="badge badge-primary">{t('mode.time')}</span>}
+            {it.kind === 'session' && it.session.mode === 'goal' && <span className="badge badge-primary">{t('mode.goal')}</span>}
           </div>
+
+          {it.kind === 'session' && (it.session.targetLabel ?? it.session.targetValue) && (
+            <span className="small muted">{it.session.targetLabel ?? it.session.targetValue}</span>
+          )}
 
           {it.kind === 'locked' && (
             <>
               <div className="time">{formatCountdown(it.until - now)}</div>
-              <span className="small muted">{formatClock(it.until)} 解除锁定</span>
+              <span className="small muted">{t('blocked.unlockAt', { time: formatClock(it.until) })}</span>
             </>
           )}
 
@@ -106,10 +110,10 @@ export default function App() {
               <div className="time">{formatCountdown(it.session.deadlineAt - (it.session.leftAt ?? now))}</div>
               <span className="small muted">
                 {it.session.emergency
-                  ? '紧急解锁'
+                  ? t('popup.emergency')
                   : it.session.leftAt !== undefined
-                    ? '已离开,计时暂停'
-                    : `${formatClock(it.session.deadlineAt)} 到期`}
+                    ? t('popup.paused')
+                    : t('popup.endsAt', { time: formatClock(it.session.deadlineAt) })}
               </span>
             </>
           )}
@@ -119,9 +123,12 @@ export default function App() {
               <div className="goal-text">{it.session.goalText}</div>
               <span className="small muted">
                 {it.session.awaitingAnswerSince !== undefined
-                  ? '正在等你回答"完成了吗?"'
+                  ? t('popup.awaiting')
                   : it.session.nextCheckInAt !== undefined
-                    ? `下次询问 ${formatClock(it.session.nextCheckInAt)} · 每 ${formatMinutes(it.session.checkInIntervalMin ?? 0)}`
+                    ? t('popup.nextCheck', {
+                        time: formatClock(it.session.nextCheckInAt),
+                        every: formatMinutes(it.session.checkInIntervalMin ?? 0),
+                      })
                     : ''}
               </span>
               <div className="row">
@@ -130,14 +137,14 @@ export default function App() {
                   className="btn btn-sm btn-primary"
                   onClick={() => send({ type: 'session:finish', ruleId: it.rule.id, answer: 'done' })}
                 >
-                  已完成
+                  {t('common.done')}
                 </button>
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={() => send({ type: 'session:finish', ruleId: it.rule.id, answer: 'giveUp' })}
                 >
-                  放弃
+                  {t('common.giveUp')}
                 </button>
               </div>
             </>
@@ -149,33 +156,33 @@ export default function App() {
         <div className="item">
           {owner ? (
             <span className="small muted">
-              <b>{host}</b> 已在规则「{owner.name}」里
+              <T k="popup.alreadyIn" p={{ host, rule: owner.name }} />
             </span>
           ) : (
             <>
               <span className="small">
-                当前网站 <b>{host}</b>
+                <T k="popup.currentSite" p={{ host }} />
               </span>
               <div className="row">
                 {joinable.length > 0 && (
                   <select
                     className="grow join-select"
-                    aria-label="加入到"
+                    aria-label={t('popup.joinTo')}
                     value={joinRule?.id ?? NEW_RULE}
                     onChange={(e) => setJoinTarget(e.target.value)}
                   >
-                    <option value={NEW_RULE}>新建规则</option>
-                    <optgroup label="加入已有规则">
+                    <option value={NEW_RULE}>{t('popup.newRule')}</option>
+                    <optgroup label={t('popup.joinExisting')}>
                       {joinable.map((r) => (
                         <option key={r.id} value={r.id}>
-                          {r.enabled ? r.name : `${r.name}(已停用)`}
+                          {r.enabled ? r.name : t('popup.disabledSuffix', { name: r.name })}
                         </option>
                       ))}
                     </optgroup>
                   </select>
                 )}
                 <button type="button" className="btn btn-sm" onClick={join}>
-                  加入守门
+                  {t('popup.addGuard')}
                 </button>
               </div>
             </>

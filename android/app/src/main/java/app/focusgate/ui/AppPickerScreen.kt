@@ -39,10 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.focusgate.Graph
+import app.focusgate.R
 import app.focusgate.platform.AppInfo
 import app.focusgate.platform.InstalledApps
+import app.focusgate.platform.splitSuggested
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -74,8 +77,8 @@ fun AppPickerScreen(
 
     Column(Modifier.fillMaxSize().imePadding()) {
         TopAppBar(
-            title = { Text("选择应用") },
-            navigationIcon = { IconButton(onClick = onCancel) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
+            title = { Text(stringResource(R.string.picker_title)) },
+            navigationIcon = { IconButton(onClick = onCancel) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back)) } },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         )
 
@@ -83,14 +86,14 @@ fun AppPickerScreen(
             value = query,
             onValueChange = { query = it },
             singleLine = true,
-            placeholder = { Text("搜索应用名称") },
+            placeholder = { Text(stringResource(R.string.picker_search)) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             shape = CircleShape,
             colors = focusFieldColors(),
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         )
         Text(
-            "桌面、设置、电话、输入法和本应用不能被守门,所以不在列表里。",
+            stringResource(R.string.picker_hint),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -100,40 +103,28 @@ fun AppPickerScreen(
         if (list == null) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         } else {
-            val shown = list.filter { query.isBlank() || it.label.contains(query.trim(), ignoreCase = true) || it.packageName.contains(query.trim(), ignoreCase = true) }
+            val trimmed = query.trim()
+            val searching = trimmed.isNotEmpty()
+            val shown = list.filter { !searching || it.label.contains(trimmed, ignoreCase = true) || it.packageName.contains(trimmed, ignoreCase = true) }
+            // 没搜索时,常用应用(B 站、知乎等)单独排在最前面,省得在长列表里翻
+            val (suggested, rest) = if (searching) emptyList<AppInfo>() to shown else splitSuggested(shown)
+            val toggle = { packageName: String, checked: Boolean ->
+                selected = if (checked) selected - packageName else selected + packageName
+            }
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                items(shown, key = { it.packageName }) { app ->
-                    val owner = ownedByOthers[app.packageName]
-                    val checked = app.packageName in selected
-                    val enabled = owner == null
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
-                            .clickable(enabled = enabled) {
-                                selected = if (checked) selected - app.packageName else selected + app.packageName
-                            }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        AppIcon(app.packageName, size = 40.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text(app.label, style = MaterialTheme.typography.bodyLarge, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.outline)
-                            Text(
-                                owner?.let { "已在规则「$it」里" } ?: app.packageName,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+                if (suggested.isNotEmpty()) {
+                    item(key = "title-suggested") { PickerSectionTitle(stringResource(R.string.picker_suggested)) }
+                    items(suggested, key = { "s-" + it.packageName }) { app ->
+                        AppRow(app, ownedByOthers[app.packageName], app.packageName in selected, toggle)
                     }
+                    item(key = "title-all") { PickerSectionTitle(stringResource(R.string.picker_all)) }
+                }
+                items(rest, key = { "a-" + it.packageName }) { app ->
+                    AppRow(app, ownedByOthers[app.packageName], app.packageName in selected, toggle)
                 }
                 if (shown.isEmpty()) {
                     item {
-                        Text("没有找到匹配的应用", modifier = Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.picker_none), modifier = Modifier.fillMaxWidth().padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -141,9 +132,54 @@ fun AppPickerScreen(
 
         Box(Modifier.padding(16.dp)) {
             PrimaryButton(
-                text = if (selected.isEmpty()) "完成" else "完成(已选 ${selected.size} 个)",
+                text = if (selected.isEmpty()) stringResource(R.string.picker_done) else stringResource(R.string.picker_done_count, selected.size),
                 onClick = { onDone(selected.toSet(), apps.orEmpty().associate { it.packageName to it.label }) },
             )
         }
+    }
+}
+
+@Composable
+private fun PickerSectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+    )
+}
+
+/**
+ * 列表里的一行应用:图标、名称、包名(已被别的规则占用时改为提示),右侧是勾选框。
+ *
+ * app: 应用信息
+ * owner: 占用它的规则名称,没有占用时为 null(占用时不可选)
+ * checked: 是否已选中
+ * onToggle: 点击切换选中,参数是包名和当前是否已选中
+ */
+@Composable
+private fun AppRow(app: AppInfo, owner: String?, checked: Boolean, onToggle: (String, Boolean) -> Unit) {
+    val enabled = owner == null
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (checked) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else Color.Transparent)
+            .clickable(enabled = enabled) { onToggle(app.packageName, checked) }
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AppIcon(app.packageName, size = 40.dp)
+        Column(Modifier.weight(1f)) {
+            Text(app.label, style = MaterialTheme.typography.bodyLarge, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.outline)
+            Text(
+                owner?.let { stringResource(R.string.picker_owned, it) } ?: app.packageName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }

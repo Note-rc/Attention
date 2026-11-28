@@ -25,9 +25,9 @@ data class AppState(
 /**
  * version: 导出格式版本,与 Chrome 端相同(当前为 1)
  * exportedAt: 导出时间戳
- * rules: 规则(不含待生效改动)
+ * rules: 规则
  * sessions: 历史会话
- * settings: 全局设置(不含待生效的冷静期缩短)
+ * settings: 全局设置
  */
 @Serializable
 data class ExportPayload(

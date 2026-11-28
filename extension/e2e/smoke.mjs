@@ -139,6 +139,9 @@ await step('选 5 分钟开始,放行并回到原地址', async () => {
   assert.match(await textOf(page), /hello focus-a\.localhost/)
   const dnr = await sw.dnr()
   assert.ok(dnr.find((r) => r.action.type === 'allow'), '会话期间应放行')
+  // 会话里记下是哪个网站触发的,统计按它展示
+  const session = (await sw.get('runtime'))[ruleA].session
+  assert.equal(session.targetValue, 'focus-a.localhost')
 })
 
 await step('会话期间重新访问同一网站不再被拦', async () => {
@@ -148,8 +151,12 @@ await step('会话期间重新访问同一网站不再被拦', async () => {
 
 await step('页面上出现倒计时浮层', async () => {
   await page.waitForSelector('#__focus_gate_overlay__', { timeout: 10000 })
-  const time = await page.waitForSelector('pierce/.badge .time', { visible: true })
-  assert.match(await time.evaluate((e) => e.textContent), /^0[0-5]:\d\d$/)
+  const badge = await page.waitForSelector('pierce/.badge', { visible: true })
+  // 角标只有倒计时,没有别的文字和按钮
+  assert.match(await badge.evaluate((e) => e.textContent), /^0[0-5]:\d\d$/)
+  assert.equal(await badge.evaluate((e) => e.children.length), 0)
+  // 不拦截鼠标:不会挡住页面上的操作
+  assert.equal(await badge.evaluate((e) => getComputedStyle(e).pointerEvents), 'none')
   await shot(page, '3-overlay-time')
 })
 
@@ -172,7 +179,8 @@ await step('到期:闹钟唤醒后标签页被带到拦截页,规则切换为锁
   await waitFor(() => page.url().startsWith(ext('blocked.html')), { timeout: 20000, label: '被带到拦截页' })
   assert.equal(originalUrl(page.url()), A('/again'))
   await page.waitForSelector('.big-time')
-  assert.match(await textOf(page), /这会儿先不看了/)
+  assert.match(await textOf(page), /现在先休息一下/)
+  assert.match(await textOf(page), /关闭此页/)
   await shot(page, '5-blocked')
   const dnr = await sw.dnr()
   assert.match(dnr.find((r) => r.condition.requestDomains[0] === 'focus-a.localhost').action.redirect.regexSubstitution, /blocked\.html/)
@@ -271,12 +279,15 @@ await step('守门页写目标并开始', async () => {
   assert.equal(rt.session.checkInIntervalMin, 15)
 })
 
-await step('浮层显示目标和下次询问倒计时,弹窗里有“已完成”按钮', async () => {
-  const text = await page.waitForSelector('pierce/.badge .text', { visible: true })
-  assert.equal(await text.evaluate((e) => e.textContent), '写完 e2e 测试脚本')
+await step('浮层只显示下次询问的倒计时,目标和“已完成”按钮在弹窗里', async () => {
+  const badge = await page.waitForSelector('pierce/.badge', { visible: true })
+  assert.match(await badge.evaluate((e) => e.textContent), /^\d\d:\d\d$/)
+  assert.equal((await sw.get('runtime'))['rule-b'].session.targetValue, 'focus-b.localhost')
   const popup = await newPage(browser, errors)
   await popup.goto(ext('popup.html'))
   await popup.waitForSelector('.item .goal-text')
+  assert.match(await textOf(popup), /写完 e2e 测试脚本/)
+  assert.match(await textOf(popup), /focus-b\.localhost/)
   assert.match(await textOf(popup), /已完成/)
   await popup.close()
   await page.bringToFront()
@@ -307,14 +318,20 @@ await step('选择“继续”后弹窗关闭,会话仍在', async () => {
   assert.ok((await sw.get('runtime'))['rule-b'].session)
 })
 
-await step('点“已完成”结束会话,回到守门页并提示完成', async () => {
-  await shadowClick(page, '已完成')
+await step('在弹窗里点“已完成”结束会话,页面回到守门页并提示完成', async () => {
+  // 页面角标只有倒计时,没有按钮;提前结束目标走工具栏弹窗
+  const popup = await newPage(browser, errors)
+  await popup.goto(ext('popup.html'))
+  await popup.waitForSelector('.item .goal-text')
+  await popup.click('.item ::-p-text(已完成)')
+  await popup.close()
+  await page.bringToFront()
   await waitFor(() => page.url().startsWith(ext('gate.html')), { label: '回到守门页' })
-  assert.match(page.url(), /ended=completed/)
-  await page.waitForSelector('.banner-ok')
-  assert.match(await textOf(page), /上一个目标已完成/)
+  assert.match(page.url(), /ended=ended/)
+  await page.waitForSelector('.banner')
+  assert.match(await textOf(page), /上一个目标已结束/)
   const history = await sw.get('sessions')
-  assert.equal(history.find((s) => s.ruleId === 'rule-b').status, 'completed')
+  assert.equal(history.find((s) => s.ruleId === 'rule-b').status, 'ended')
 })
 
 console.log('\n设置页')
@@ -324,28 +341,33 @@ await step('统计页汇总了刚才的会话', async () => {
   await page.waitForSelector('.metrics')
   const text = await textOf(page)
   assert.match(text, /打开次数/)
+  assert.doesNotMatch(text, /完成率/)
   assert.match(text, /测试站 A/)
   assert.match(text, /写完 e2e 测试脚本/)
+  // 带上域名:规则下面按网站拆分,最近的会话里也有“网站”一列
+  assert.match(text, /focus-a\.localhost/)
+  assert.match(text, /focus-b\.localhost/)
+  const heads = await page.$$eval('th', (els) => els.map((e) => e.textContent))
+  assert.ok(heads.includes('网站'), JSON.stringify(heads))
   await shot(page, '9-stats')
 })
 
-await step('停用规则属于放宽:进入冷静期并显示待生效提示', async () => {
+await step('停用规则立即生效:进行中的会话随之结束,没有待生效提示', async () => {
   await page.click('[role="tab"] ::-p-text(规则)')
   await page.waitForSelector('.rule-card')
+  assert.ok((await sw.get('runtime'))[ruleA]?.session, '停用前规则 A 应该有进行中的会话')
   await page.click('.rule-card .switch input')
-  await page.waitForSelector('.banner-warn')
-  const text = await textOf(page)
-  assert.match(text, /后生效/)
-  assert.match(text, /停用这条规则/)
-  await shot(page, '10-rules-pending')
-  const rule = (await sw.get('rules')).find((r) => r.id === ruleA)
-  assert.equal(rule.enabled, true)
-  assert.ok(rule.pendingChange)
+  await waitFor(async () => (await sw.get('rules')).find((r) => r.id === ruleA).enabled === false, { label: '停用' })
+  assert.equal((await page.$$('.banner-warn')).length, 0, '不应该再有冷静期提示')
+  assert.equal((await sw.get('runtime'))[ruleA], undefined)
+  assert.equal('pendingChange' in (await sw.get('rules')).find((r) => r.id === ruleA), false)
+  await waitFor(async () => /已停用/.test(await textOf(page)), { label: '列表显示已停用' })
+  await shot(page, '10-rules-disabled')
 })
 
-await step('撤销待生效改动', async () => {
-  await page.click('.banner-warn ::-p-text(撤销改动)')
-  await waitFor(async () => !(await sw.get('rules')).find((r) => r.id === ruleA).pendingChange, { label: '撤销' })
+await step('重新启用规则', async () => {
+  await page.click('.rule-card .switch input')
+  await waitFor(async () => (await sw.get('rules')).find((r) => r.id === ruleA).enabled === true, { label: '启用' })
 })
 
 console.log('\n加入已有规则')
@@ -381,7 +403,7 @@ await step('弹窗里当前网站未受控时,可以选择新建规则或加入�
   await page.bringToFront()
 })
 
-await step('设置页 #add=<域名>&rule=<规则ID>:网站已预先加进规则,保存后立即生效(收紧不走冷静期)', async () => {
+await step('设置页 #add=<域名>&rule=<规则ID>:网站已预先加进规则,保存后立即生效', async () => {
   const options = await newPage(browser, errors)
   // 加入没有进行中会话的规则 B(规则 A 有进行中的会话,它下面的网站都会被放行,看不出拦截效果)
   await options.goto(ext('options.html#add=focus-d.localhost&rule=rule-b'))
@@ -390,13 +412,11 @@ await step('设置页 #add=<域名>&rule=<规则ID>:网站已预先加进规则,
   assert.deepEqual(chips, ['focus-b.localhost', 'focus-d.localhost'])
   // 地址里的 hash 已清掉,刷新不会重复打开
   assert.equal(new URL(options.url()).hash, '')
-  assert.equal((await options.$$('.banner-warn')).length, 0, '加入网站不应该出现冷静期提示')
   await options.click('.modal .btn-primary')
   await options.waitForSelector('.modal', { hidden: true })
 
   const rule = (await sw.get('rules')).find((r) => r.id === 'rule-b')
   assert.deepEqual(rule.targets.map((t) => t.value), ['focus-b.localhost', 'focus-d.localhost'])
-  assert.equal(rule.pendingChange, undefined)
   const dnr = await sw.dnr()
   assert.ok(dnr.some((r) => r.condition.requestDomains[0] === 'focus-d.localhost'), '新网站没有生成拦截规则')
   await options.close()
@@ -414,6 +434,39 @@ await step('规则已占用的网站再加入会提示,不会打开编辑器', a
   await options.waitForSelector('.toast')
   assert.match(await textOf(options), /focus-d\.localhost 已经在规则「目标站 B」里了/)
   assert.equal((await options.$$('.modal')).length, 0)
+  await options.close()
+  await page.bringToFront()
+})
+
+console.log('\n中英双语')
+await step('在设置页切换到 English,整个界面随之变成英文并记住选择', async () => {
+  const options = await newPage(browser, errors)
+  await options.goto(ext('options.html'))
+  await options.click('[role="tab"] ::-p-text(设置)')
+  await options.waitForSelector('select[aria-label="语言"]')
+  await options.select('select[aria-label="语言"]', 'en')
+  await options.waitForFunction(() => document.querySelector('[role="tab"]')?.textContent === 'Rules', { timeout: 10000 })
+  assert.equal(await options.title(), 'Attention · Settings')
+  assert.equal(await options.evaluate(() => document.documentElement.lang), 'en')
+  assert.equal((await sw.get('uiLocale')), 'en')
+  await shot(options, '13-settings-en')
+
+  // 其他页面也是英文:守门页、拦截页
+  await page.goto(site.url('focus-d', '/en'))
+  assert.ok(page.url().startsWith(ext('gate.html')), page.url())
+  await page.waitForSelector('textarea')
+  const gate = await textOf(page)
+  assert.match(gate, /Pause for a moment/)
+  assert.match(gate, /Close this tab/)
+  // 规则名是用户自己起的,不算界面文案
+  assert.doesNotMatch(gate.replace('目标站 B', ''), /[一-龥]/)
+  await shot(page, '14-gate-en')
+
+  // 改回跟随浏览器(刷新后回到“规则”标签页,先切到设置)
+  await options.click('[role="tab"] ::-p-text(Settings)')
+  await options.waitForSelector('select[aria-label="Language"]')
+  await options.select('select[aria-label="Language"]', 'auto')
+  await options.waitForFunction(() => document.querySelector('[role="tab"]')?.textContent === '规则', { timeout: 10000 })
   await options.close()
   await page.bringToFront()
 })

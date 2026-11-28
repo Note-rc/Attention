@@ -8,11 +8,11 @@ import type { ValidationError } from './validate'
 export type Message =
   | { type: 'gate:open'; ruleId: string }
   | { type: 'blocked:info'; ruleId: string }
-  | { type: 'session:startTime'; ruleId: string; durationMin: number }
-  | { type: 'session:startGoal'; ruleId: string; goalText: string; intervalMin: number }
+  | { type: 'session:startTime'; ruleId: string; durationMin: number; url?: string }
+  | { type: 'session:startGoal'; ruleId: string; goalText: string; intervalMin: number; url?: string }
   | { type: 'session:answer'; ruleId: string; answer: CheckInAnswer }
   | { type: 'session:finish'; ruleId: string; answer: 'done' | 'giveUp' }
-  | { type: 'session:emergencyUnlock'; ruleId: string }
+  | { type: 'session:emergencyUnlock'; ruleId: string; url?: string }
   | { type: 'page:getState'; url: string }
   | { type: 'page:tick' }
   | { type: 'rule:save'; draft: GuardRule }

@@ -71,3 +71,36 @@ describe('状态机性质', () => {
     expect(phaseOf({ ruleId: 'r1', lockedUntil: 5000 }, 5000)).toBe('idle')
   })
 })
+
+describe('会话记录触发的网站', () => {
+  const rule = buildRule(vector.baseRule, { mode: 'ask' })
+  const start = (extra: object) =>
+    step({ ruleId: rule.id }, rule, { type: 'startTime', at: 1000, sessionId: 's1', durationMin: 15, ...extra } as never, vector.ctx).runtime
+      .session
+
+  it('事件带了网站就写进会话', () => {
+    expect(start({ targetValue: 'bilibili.com', targetLabel: 'bilibili.com' })).toMatchObject({
+      targetValue: 'bilibili.com',
+      targetLabel: 'bilibili.com',
+    })
+  })
+
+  it('没带或为空串时不写字段(跨端测试向量按“没有这个键”比较)', () => {
+    const none = start({})
+    expect('targetValue' in (none ?? {})).toBe(false)
+    expect('targetLabel' in (none ?? {})).toBe(false)
+    const blank = start({ targetValue: '', targetLabel: '' })
+    expect('targetValue' in (blank ?? {})).toBe(false)
+  })
+
+  it('目标会话同样记录', () => {
+    const goalRule = buildRule(vector.baseRule, { mode: 'goal' })
+    const session = step(
+      { ruleId: goalRule.id },
+      goalRule,
+      { type: 'startGoal', at: 0, sessionId: 's1', goalText: '写完周报初稿', intervalMin: 10, targetValue: 'zhihu.com' },
+      vector.ctx,
+    ).runtime.session
+    expect(session).toMatchObject({ targetValue: 'zhihu.com' })
+  })
+})

@@ -105,6 +105,21 @@ export function resolveRuleForUrl(rules: GuardRule[], urlText: string): GuardRul
   return best
 }
 
+/** 规则里命中该 URL 的目标(同时命中多个时取最具体的),没有则返回 null */
+export function matchRuleTarget(rule: GuardRule, urlText: string): GuardTarget | null {
+  let best: GuardTarget | null = null
+  let bestScore = -1
+  for (const target of rule.targets) {
+    if (target.kind !== 'web' || !matchUrl(urlText, target)) continue
+    const score = specificity(target)
+    if (score > bestScore) {
+      best = target
+      bestScore = score
+    }
+  }
+  return best
+}
+
 /** 候选目标已被哪条规则占用,没有则返回 null。已删除的规则不占用,被禁用的仍占用 */
 export function findTargetOwner(
   rules: GuardRule[],

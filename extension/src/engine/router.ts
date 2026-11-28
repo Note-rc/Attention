@@ -9,15 +9,15 @@ export async function handleMessage(engine: Engine, msg: Message): Promise<Respo
     case 'blocked:info':
       return engine.blockedInfo(msg.ruleId)
     case 'session:startTime':
-      return engine.startTime(msg.ruleId, msg.durationMin)
+      return engine.startTime(msg.ruleId, msg.durationMin, msg.url)
     case 'session:startGoal':
-      return engine.startGoal(msg.ruleId, msg.goalText, msg.intervalMin)
+      return engine.startGoal(msg.ruleId, msg.goalText, msg.intervalMin, msg.url)
     case 'session:answer':
       return engine.answer(msg.ruleId, msg.answer)
     case 'session:finish':
       return engine.finish(msg.ruleId, msg.answer)
     case 'session:emergencyUnlock':
-      return engine.emergencyUnlock(msg.ruleId)
+      return engine.emergencyUnlock(msg.ruleId, msg.url)
     case 'page:getState':
       return engine.pageState(msg.url)
     case 'page:tick':

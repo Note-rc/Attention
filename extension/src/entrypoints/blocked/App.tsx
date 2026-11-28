@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { browser } from 'wxt/browser'
 import { send, type BlockedInfo } from '@/engine/messages'
 import { parsePageParams, safeHttpUrl } from '@/engine/pageUrl'
+import { t } from '@/i18n'
 import { errorText } from '@/ui/errors'
-import { STATUS_LABEL, formatClock, formatCountdown, shortUrl } from '@/ui/format'
+import { formatClock, formatCountdown, shortUrl, statusLabel } from '@/ui/format'
 import { useNow } from '@/ui/hooks'
 import Logo from '@/ui/Logo'
 
@@ -48,22 +49,22 @@ export default function App() {
   }
 
   const unlock = async () => {
-    const res = await send({ type: 'session:emergencyUnlock', ruleId })
+    const res = await send({ type: 'session:emergencyUnlock', ruleId, url: target ?? undefined })
     if (res.ok) return target ? location.replace(target) : undefined
     setError(errorText(res))
     setConfirmAt(null)
     load()
   }
 
-  if (info === undefined) return <div className="page muted">加载中…</div>
+  if (info === undefined) return <div className="page muted">{t('common.loading')}</div>
   if (info === null) {
     return (
       <div className="page">
         <div className="card stack center">
           <Logo size={44} />
-          <h2>规则已不存在</h2>
+          <h2>{t('blocked.ruleGone')}</h2>
           <button type="button" className="btn btn-primary" onClick={retry} disabled={!target}>
-            继续访问
+            {t('blocked.continue')}
           </button>
         </div>
       </div>
@@ -79,23 +80,25 @@ export default function App() {
         <Logo size={44} />
         <div className="stack-sm">
           <span className="badge badge-danger">{info.ruleName}</span>
-          <h1>{locked ? '这会儿先不看了' : '本次时间已用完'}</h1>
-          {target && <p className="muted">已拦截 {shortUrl(target)}</p>}
+          <h1>{locked ? t('blocked.titleLocked') : t('blocked.titleExpired')}</h1>
+          {target && <p className="muted">{t('blocked.blockedUrl', { url: shortUrl(target) })}</p>}
         </div>
 
         {locked && lockedUntil !== undefined ? (
           <div className="stack-sm center">
             <div className="big-time">{formatCountdown(lockedUntil - now)}</div>
-            <p className="muted small">{formatClock(lockedUntil)} 解除锁定</p>
+            <p className="muted small">{t('blocked.unlockAt', { time: formatClock(lockedUntil) })}</p>
           </div>
         ) : (
-          <div className="banner banner-ok">锁定已结束。想继续看,请重新设定时间或目标。</div>
+          <div className="banner banner-ok">{t('blocked.lockEnded')}</div>
         )}
 
         {info.last && (
           <div className="banner">
-            上一次:{info.last.mode === 'goal' ? `目标「${info.last.goalText ?? ''}」` : '时间控制'} ·{' '}
-            {STATUS_LABEL[info.last.status]}
+            {t('blocked.last', {
+              what: info.last.mode === 'goal' ? t('blocked.lastGoal', { goal: info.last.goalText ?? '' }) : t('mode.time'),
+              status: statusLabel(info.last.status),
+            })}
           </div>
         )}
 
@@ -104,11 +107,11 @@ export default function App() {
         <div className="stack-sm">
           {!locked && (
             <button type="button" className="btn btn-primary btn-block" onClick={retry} disabled={!target}>
-              重新设定
+              {t('blocked.reset')}
             </button>
           )}
           <button type="button" className={`btn btn-block ${locked ? 'btn-primary' : 'btn-ghost'}`} onClick={closeTab}>
-            关闭此页
+            {t('blocked.close')}
           </button>
         </div>
 
@@ -122,28 +125,26 @@ export default function App() {
                   className="btn btn-ghost btn-block"
                   onClick={() => (info.strictness === 'friction' ? setConfirmAt(Date.now() + FRICTION_SECONDS * 1000) : unlock())}
                 >
-                  我有急事,紧急解锁 5 分钟
+                  {t('blocked.emergency')}
                 </button>
-                <p className="small muted center">今天还能用 {info.emergencyLeft} 次</p>
+                <p className="small muted center">{t('blocked.emergencyLeft', { n: info.emergencyLeft })}</p>
               </div>
             ) : (
               <div className="stack-sm">
-                <p className="small muted">真的有必要吗?深呼吸,等 {FRICTION_SECONDS} 秒再决定。</p>
+                <p className="small muted">{t('blocked.frictionHint', { n: FRICTION_SECONDS })}</p>
                 <div className="row">
                   <button type="button" className="btn grow" onClick={() => setConfirmAt(null)}>
-                    算了
+                    {t('common.cancel')}
                   </button>
                   <button type="button" className="btn btn-danger grow" disabled={waitLeft > 0} onClick={unlock}>
-                    {waitLeft > 0 ? `确认解锁(${waitLeft})` : '确认解锁'}
+                    {waitLeft > 0 ? t('blocked.confirmWait', { n: waitLeft }) : t('blocked.confirm')}
                   </button>
                 </div>
               </div>
             )}
           </>
         )}
-        {locked && info.strictness === 'none' && (
-          <p className="small muted center">这条规则设置为不可绕过。</p>
-        )}
+        {locked && info.strictness === 'none' && <p className="small muted center">{t('blocked.noBypass')}</p>}
       </div>
     </div>
   )

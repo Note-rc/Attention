@@ -1,0 +1,10 @@
+{
+  "extName": {
+    "message": "Attention",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "Pause before opening certain sites: pick a time limit, or write down a goal and get checked in on it.",
+    "description": "Extension description"
+  }
+}

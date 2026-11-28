@@ -36,19 +36,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import app.focusgate.Graph
+import app.focusgate.R
+import app.focusgate.Str
 import app.focusgate.core.CHECKIN_OPTIONS_MIN
 import app.focusgate.core.FocusJson
 import app.focusgate.core.GuardRule
 import app.focusgate.core.GuardTarget
-import app.focusgate.core.RuleEditContext
 import app.focusgate.core.RuleMode
 import app.focusgate.core.Strictness
 import app.focusgate.core.TargetKind
 import app.focusgate.core.createDefaultRule
-import app.focusgate.core.effectiveView
-import app.focusgate.core.planRuleEdit
 import app.focusgate.data.AppState
 import app.focusgate.engine.AppClock
 import app.focusgate.engine.SaveRuleResult
@@ -72,12 +72,11 @@ private fun initialDraft(initial: GuardRule?, state: AppState): GuardRule =
     if (initial == null) {
         createDefaultRule(UUID.randomUUID().toString(), state.deviceId, AppClock.now()).copy(name = "")
     } else {
-        // 编辑的起点是“叠加了待生效补丁后”的样子,这样不会把还在冷静期里的改动当成撤销
-        effectiveView(initial).copy(pendingChange = null, deleted = false)
+        initial.copy(deleted = false)
     }
 
 /**
- * 规则编辑页:名称、应用、守门方式、各项参数。放宽类的改动保存后要等冷静期才生效,页面里实时预览哪些会延后。
+ * 规则编辑页:名称、应用、守门方式、各项参数,保存后立即生效。
  *
  * initial: 要编辑的规则,新建时为空
  * state: 当前全部状态
@@ -121,22 +120,10 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
 
     BackHandler(onBack = onClose)
 
-    val cooldownMin = state.settings.cooldownMin
-    val current = state.rules.firstOrNull { it.id == draft.id }
-    // 预览这次修改里哪些会延后生效
-    val delayed = remember(draft, current, cooldownMin) {
-        if (current == null) {
-            emptyList()
-        } else {
-            val planned = planRuleEdit(current, draft, AppClock.now(), RuleEditContext(state.deviceId, cooldownMin))
-            planned.pendingChange?.let { describePatch(it.patch) }.orEmpty()
-        }
-    }
-
     fun save() {
         if (busy) return
         if (draft.targets.none { it.kind == TargetKind.ANDROID }) {
-            error = "至少选择一个应用"
+            error = Str.get(R.string.editor_need_app)
             return
         }
         busy = true
@@ -144,7 +131,7 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
         scope.launch {
             when (val r = Graph.engine.saveRule(draft)) {
                 is SaveRuleResult.Ok -> {
-                    notify(if (r.rule.pendingChange != null) "已保存,部分改动将在 ${formatMinutes(cooldownMin)} 后生效" else "已保存")
+                    notify(Str.get(R.string.common_saved))
                     onClose()
                 }
                 is SaveRuleResult.Fail -> {
@@ -157,8 +144,8 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
 
     Column(Modifier.fillMaxSize().imePadding()) {
         TopAppBar(
-            title = { Text(if (isNew) "添加规则" else "编辑规则") },
-            navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回") } },
+            title = { Text(stringResource(if (isNew) R.string.editor_title_add else R.string.editor_title_edit)) },
+            navigationIcon = { IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back)) } },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         )
 
@@ -169,8 +156,8 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { if (it.length <= 30) draft = draft.copy(name = it) },
-                label = { Text("规则名称") },
-                placeholder = { Text("例如:短视频") },
+                label = { Text(stringResource(R.string.editor_name)) },
+                placeholder = { Text(stringResource(R.string.editor_name_placeholder)) },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 colors = focusFieldColors(),
@@ -178,10 +165,10 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("要守门的应用")
+                SectionTitle(stringResource(R.string.editor_apps))
                 val apps = draft.targets.filter { it.kind == TargetKind.ANDROID }
                 if (apps.isEmpty()) {
-                    Text("还没有选择应用", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.editor_no_apps), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 apps.forEach { target ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -191,25 +178,24 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
                             Text(target.value, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         IconButton(onClick = { draft = draft.copy(targets = draft.targets - target) }) {
-                            Icon(Icons.Default.Close, contentDescription = "移除 ${target.label ?: target.value}")
+                            Icon(Icons.Default.Close, contentDescription = stringResource(R.string.editor_remove_aria, target.label ?: target.value))
                         }
                     }
                 }
-                OutlinedButton(onClick = { picking = true }) { Text(if (apps.isEmpty()) "选择应用" else "添加或调整应用") }
-                if (!isNew) {
-                    Text("移除应用属于放宽改动,要等冷静期过后才生效。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                OutlinedButton(onClick = { picking = true }) { Text(stringResource(if (apps.isEmpty()) R.string.editor_pick_apps else R.string.editor_adjust_apps)) }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("守门方式")
+                SectionTitle(stringResource(R.string.editor_mode))
                 ChipChoice(listOf(RuleMode.TIME, RuleMode.GOAL, RuleMode.ASK), draft.mode, { modeLabel(it) }, { draft = draft.copy(mode = it) })
                 Text(
-                    when (draft.mode) {
-                        RuleMode.TIME -> "打开时选一个时长,时间一到就拦截。"
-                        RuleMode.GOAL -> "打开时写下本次目标,之后定时问你完成了没有。"
-                        RuleMode.ASK -> "每次打开时让你自己选:限时,或者写目标。"
-                    },
+                    stringResource(
+                        when (draft.mode) {
+                            RuleMode.TIME -> R.string.editor_mode_hint_time
+                            RuleMode.GOAL -> R.string.editor_mode_hint_goal
+                            RuleMode.ASK -> R.string.editor_mode_hint_ask
+                        },
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -217,7 +203,7 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
 
             if (draft.mode != RuleMode.GOAL) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("可选时长(最大值就是单次上限)")
+                    SectionTitle(stringResource(R.string.editor_durations))
                     ChipMulti(
                         options = union(DURATION_POOL, draft.durationOptionsMin),
                         selected = draft.durationOptionsMin.toSet(),
@@ -236,15 +222,15 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("默认选中")
+                    SectionTitle(stringResource(R.string.editor_default_sel))
                     ChipChoice(draft.durationOptionsMin.sorted(), draft.defaultDurationMin, { formatMinutes(it) }, { draft = draft.copy(defaultDurationMin = it) })
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("超时后锁定")
+                    SectionTitle(stringResource(R.string.editor_lock_after))
                     ChipChoice(
                         union(LOCKOUT_POOL, listOf(draft.lockoutMin)),
                         draft.lockoutMin,
-                        { if (it == 0) "不锁定,只拦截当次" else formatMinutes(it) },
+                        { if (it == 0) Str.get(R.string.editor_no_lock) else formatMinutes(it) },
                         { draft = draft.copy(lockoutMin = it) },
                     )
                 }
@@ -252,7 +238,7 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
 
             if (draft.mode != RuleMode.TIME) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("询问间隔上限(打开时只能选不超过它的档位)")
+                    SectionTitle(stringResource(R.string.editor_interval_cap))
                     ChipChoice(
                         union(CHECKIN_OPTIONS_MIN, listOf(draft.checkInIntervalMin)),
                         draft.checkInIntervalMin,
@@ -261,53 +247,51 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle("连续回答“还没”几次后升级提醒")
+                    SectionTitle(stringResource(R.string.editor_escalate_after))
                     ChipChoice(
                         union(NOT_DONE_POOL, listOf(draft.maxNotDoneCount)),
                         draft.maxNotDoneCount,
-                        { "$it 次" },
+                        { Str.get(R.string.fmt_times, it) },
                         { draft = draft.copy(maxNotDoneCount = it) },
                     )
-                    Text("升级后会建议你离开,并把询问间隔减半。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.editor_escalate_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("离开应用后会话保留")
+                SectionTitle(stringResource(R.string.editor_keep_session))
                 ChipChoice(
                     union(GRACE_POOL, listOf(draft.graceLeaveSec)),
                     draft.graceLeaveSec,
-                    { if (it == 0) "立即结束" else formatSeconds(it) },
+                    { if (it == 0) Str.get(R.string.editor_end_now) else formatSeconds(it) },
                     { draft = draft.copy(graceLeaveSec = it) },
                 )
-                val graceHint = when (draft.mode) {
-                    RuleMode.TIME -> "时间控制只算实际使用的时间:切到别的应用或锁屏期间计时暂停,切回来接着算。超过这个时间没回来,会话就结束(不锁定)。"
-                    RuleMode.GOAL -> "询问也只按实际使用的时间算:切到别的应用或锁屏期间暂停,切回来接着算。超过这个时间没回来,会话按放弃结束。"
-                    RuleMode.ASK -> "只算实际使用的时间:切到别的应用或锁屏期间计时暂停(时间控制的倒计时、计划目标的询问),切回来接着算。超过这个时间没回来,会话就结束。"
-                }
+                val graceHint = stringResource(
+                    when (draft.mode) {
+                        RuleMode.TIME -> R.string.editor_grace_time
+                        RuleMode.GOAL -> R.string.editor_grace_goal
+                        RuleMode.ASK -> R.string.editor_grace_ask
+                    },
+                )
                 Text(graceHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle("锁定期内能不能绕过")
+                SectionTitle(stringResource(R.string.editor_bypass))
                 ChipChoice(listOf(Strictness.NONE, Strictness.FRICTION, Strictness.RELAXED), draft.strictness, { strictnessLabel(it) }, { draft = draft.copy(strictness = it) })
                 Text(strictnessHint(draft.strictness), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
-            if (delayed.isNotEmpty()) {
-                Banner("延后生效的改动:\n" + delayed.joinToString("\n") { "· $it" }, Tone.WARN)
-            }
         }
 
         // 底栏固定在屏幕下方,错误提示放在这里,页面再长也能看到
         Surface(color = MaterialTheme.colorScheme.surface) {
             HorizontalDivider()
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (delayed.isNotEmpty()) Banner("有 ${delayed.size} 项改动要等冷静期(${formatMinutes(cooldownMin)})后才生效", Tone.WARN)
                 error?.let { Banner(it, Tone.DANGER) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text("取消") }
-                    PrimaryButton("保存", ::save, modifier = Modifier.weight(2f), enabled = !busy)
+                    OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.common_cancel)) }
+                    PrimaryButton(stringResource(R.string.common_save), ::save, modifier = Modifier.weight(2f), enabled = !busy)
                 }
             }
         }

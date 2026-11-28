@@ -1,13 +1,7 @@
 import { DAY_MS, EMERGENCY_LIMIT_PER_DAY, GOAL_MIN_LENGTH } from '@/core/constants'
 import { allowedCheckInOptions, localDayKey, nextWakeAt, phaseOf, step, usedMs } from '@/core/fsm'
+import { deepEqual } from '@/core/deepEqual'
 import { mergeRules, mergeSessions, mergeSettings } from '@/core/merge'
-import {
-  applyDuePending,
-  applyDueSettings,
-  deepEqual,
-  planRuleEdit,
-  planSettingsEdit,
-} from '@/core/ruleChange'
 import type {
   CheckInAnswer,
   FsmEffect,
@@ -15,9 +9,11 @@ import type {
   FsmResult,
   GuardRule,
   Session,
+  SessionTarget,
   Settings,
 } from '@/core/types'
-import { isActiveRule, resolveRuleForUrl } from '@/core/webTarget'
+import { isActiveRule, matchRuleTarget, resolveRuleForUrl } from '@/core/webTarget'
+import { localeReady, t } from '@/i18n'
 import { buildDnrRules } from './dnr'
 import type {
   BlockedInfo,
@@ -27,7 +23,7 @@ import type {
   PageState,
 } from './messages'
 import { buildPageUrl, parsePageParams, type PageName } from './pageUrl'
-import { loadState, saveState } from './storage'
+import { dropLegacyRule, dropLegacySettings, loadState, migrateSession, saveState } from './storage'
 import type { AppState, EngineDeps, TabInfo } from './types'
 import { validateRuleDraft } from './validate'
 
@@ -46,6 +42,12 @@ interface Work {
 
 type Failure = OpFailure
 const ok = { ok: true } as const
+
+/** 这次打开的网址命中规则里的哪个目标,没有网址或没命中时返回空对象(会话里就不记录目标) */
+function sessionTargetOf(rule: GuardRule, url: string | undefined): SessionTarget {
+  const target = url ? matchRuleTarget(rule, url) : null
+  return target ? { targetValue: target.value, targetLabel: target.label ?? target.value } : {}
+}
 
 /** 标签页正显示在用户眼前:是所在窗口的当前标签页,并且该窗口有焦点(拿不到窗口焦点时按有焦点算) */
 function isTabVisible(tab: TabInfo): boolean {
@@ -160,15 +162,29 @@ export class Engine {
 
   // ---------------------------------------------------------------- 会话命令
 
-  startTime(ruleId: string, durationMin: number): Promise<{ ok: true } | Failure> {
+  /** url: 这次要打开的网址,用来记录是哪个网站触发了会话(统计里展示),可为空 */
+  startTime(ruleId: string, durationMin: number, url?: string): Promise<{ ok: true } | Failure> {
     return this.command(ruleId, (w, rule) =>
-      this.stepRule(w, rule, { type: 'startTime', at: w.now, sessionId: this.deps.uuid(), durationMin }),
+      this.stepRule(w, rule, {
+        type: 'startTime',
+        at: w.now,
+        sessionId: this.deps.uuid(),
+        durationMin,
+        ...sessionTargetOf(rule, url),
+      }),
     )
   }
 
-  startGoal(ruleId: string, goalText: string, intervalMin: number): Promise<{ ok: true } | Failure> {
+  startGoal(ruleId: string, goalText: string, intervalMin: number, url?: string): Promise<{ ok: true } | Failure> {
     return this.command(ruleId, (w, rule) =>
-      this.stepRule(w, rule, { type: 'startGoal', at: w.now, sessionId: this.deps.uuid(), goalText, intervalMin }),
+      this.stepRule(w, rule, {
+        type: 'startGoal',
+        at: w.now,
+        sessionId: this.deps.uuid(),
+        goalText,
+        intervalMin,
+        ...sessionTargetOf(rule, url),
+      }),
     )
   }
 
@@ -180,9 +196,14 @@ export class Engine {
     return this.command(ruleId, (w, rule) => this.stepRule(w, rule, { type: 'finish', at: w.now, answer }))
   }
 
-  emergencyUnlock(ruleId: string): Promise<{ ok: true } | Failure> {
+  emergencyUnlock(ruleId: string, url?: string): Promise<{ ok: true } | Failure> {
     return this.command(ruleId, (w, rule) =>
-      this.stepRule(w, rule, { type: 'emergencyUnlock', at: w.now, sessionId: this.deps.uuid() }),
+      this.stepRule(w, rule, {
+        type: 'emergencyUnlock',
+        at: w.now,
+        sessionId: this.deps.uuid(),
+        ...sessionTargetOf(rule, url),
+      }),
     )
   }
 
@@ -243,27 +264,29 @@ export class Engine {
     return this.run((w) => {
       const v = validateRuleDraft(draft, w.state.rules)
       if (!v.ok) return { ok: false, error: v.error, detail: v.detail } as Failure
-      const current = w.state.rules.find((r) => r.id === v.rule.id) ?? null
-      const planned = planRuleEdit(current, v.rule, w.now, {
-        deviceId: w.state.deviceId,
-        cooldownMin: w.state.settings.cooldownMin,
-      })
-      if (current) w.state.rules = w.state.rules.map((r) => (r.id === planned.id ? planned : r))
-      else w.state.rules = [...w.state.rules, planned]
-      w.dirty = true
+      const current = w.state.rules.find((r) => r.id === v.rule.id)
+      const next: GuardRule = dropLegacyRule({ ...v.rule, updatedAt: w.now, deviceId: w.state.deviceId })
+      // 没有任何实际变化时保留原样,避免无意义地刷新 updatedAt
+      const unchanged =
+        !!current && deepEqual({ ...next, updatedAt: current.updatedAt, deviceId: current.deviceId }, current)
+      const saved = unchanged && current ? current : next
+      if (current) w.state.rules = w.state.rules.map((r) => (r.id === saved.id ? saved : r))
+      else w.state.rules = [...w.state.rules, saved]
+      if (!unchanged) w.dirty = true
+      // 修改立即生效:规则被停用或删除时,结束它的进行中会话并撤销拦截
       this.reconcileRuntime(w)
-      return { ok: true, rule: planned }
+      return { ok: true, rule: saved }
     })
   }
 
   saveSettings(draft: Settings): Promise<{ ok: true; settings: Settings } | Failure> {
     return this.run((w) => {
-      const cooldown = draft.cooldownMin
-      if (!Number.isInteger(cooldown) || cooldown < 0 || cooldown > 120) {
-        return { ok: false, error: 'invalid_value', detail: 'cooldownMin' } as Failure
+      if (typeof draft.notificationsEnabled !== 'boolean') {
+        return { ok: false, error: 'invalid_value', detail: 'notificationsEnabled' } as Failure
       }
-      const next = planSettingsEdit(w.state.settings, draft, w.now, { deviceId: w.state.deviceId })
-      if (next !== w.state.settings) {
+      let next = w.state.settings
+      if (draft.notificationsEnabled !== next.notificationsEnabled) {
+        next = { ...next, notificationsEnabled: draft.notificationsEnabled, updatedAt: w.now, deviceId: w.state.deviceId }
         w.state.settings = next
         w.dirty = true
       }
@@ -273,12 +296,13 @@ export class Engine {
 
   exportData(): Promise<{ json: string }> {
     return this.run((w) => {
-      const { pendingCooldown: _pc, ...settings } = w.state.settings
-      const rules = w.state.rules.map((r) => {
-        const { pendingChange: _p, ...rest } = r
-        return rest
-      })
-      const payload = { version: 1, exportedAt: w.now, rules, sessions: w.state.sessions, settings }
+      const payload = {
+        version: 1,
+        exportedAt: w.now,
+        rules: w.state.rules,
+        sessions: w.state.sessions,
+        settings: w.state.settings,
+      }
       return { json: JSON.stringify(payload, null, 2) }
     })
   }
@@ -301,10 +325,10 @@ export class Engine {
         sessions.every((s) => typeof s?.id === 'string')
       if (!valid) return { ok: false, error: 'invalid_json' } as Failure
 
-      const ctx = { deviceId: w.state.deviceId, cooldownMin: w.state.settings.cooldownMin }
-      w.state.rules = mergeRules(w.state.rules, rules, w.now, ctx)
-      w.state.sessions = mergeSessions(w.state.sessions, sessions)
-      if (data.settings) w.state.settings = mergeSettings(w.state.settings, data.settings, w.now)
+      // 旧版本导出的数据里可能带着已移除的冷静期字段和旧的会话状态,合并前先清理
+      w.state.rules = mergeRules(w.state.rules, rules.map(dropLegacyRule))
+      w.state.sessions = mergeSessions(w.state.sessions, sessions.map(migrateSession))
+      if (data.settings) w.state.settings = mergeSettings(w.state.settings, dropLegacySettings(data.settings))
       w.dirty = true
       this.reconcileRuntime(w)
       return { ok: true, rules: rules.length, sessions: sessions.length }
@@ -318,7 +342,6 @@ export class Engine {
       const now = this.deps.now()
       const state = await loadState(this.deps.store, now, this.deps.uuid)
       const w: Work = { state, now, dirty: false, after: [] }
-      this.applyDue(w)
       this.settleAll(w)
       const result = await fn(w)
       await this.commit(w)
@@ -354,26 +377,6 @@ export class Engine {
     return { deviceId: w.state.deviceId, tzOffsetMin: this.deps.tzOffsetMin() }
   }
 
-  /** 应用已到生效时间的待生效改动 */
-  private applyDue(w: Work): void {
-    const settings = applyDueSettings(w.state.settings, w.now)
-    if (settings !== w.state.settings) {
-      w.state.settings = settings
-      w.dirty = true
-    }
-    let changed = false
-    const rules = w.state.rules.map((rule) => {
-      const next = applyDuePending(rule, w.now)
-      if (next !== rule) changed = true
-      return next
-    })
-    if (changed) {
-      w.state.rules = rules
-      w.dirty = true
-      this.reconcileRuntime(w)
-    }
-  }
-
   /** 规则被禁用、删除或不存在时,结束它的进行中会话并清除运行态 */
   private reconcileRuntime(w: Work): void {
     for (const ruleId of Object.keys(w.state.runtime)) {
@@ -384,7 +387,7 @@ export class Engine {
         const { awaitingAnswerSince: _a, ...rest } = s
         w.state.sessions.push({
           ...rest,
-          status: 'completed',
+          status: 'ended',
           endedAt: w.now,
           updatedAt: w.now,
           deviceId: w.state.deviceId,
@@ -492,11 +495,13 @@ export class Engine {
     }
     const visible = tabs.some(isTabVisible)
     if (!visible && w.state.settings.notificationsEnabled) {
+      // Service Worker 刚被唤醒时语言偏好可能还没读完,等它读完再取文案
+      await localeReady
       await this.deps.platform.notify({
         id: `checkin:${rule.id}`,
-        title: `${rule.name}:目标完成了吗?`,
+        title: t('notify.title', { rule: rule.name }),
         message: session?.goalText ?? '',
-        buttons: ['完成了', '还没'],
+        buttons: [t('notify.done'), t('notify.notYet')],
       })
     }
   }
@@ -526,14 +531,12 @@ export class Engine {
   private computeWake(w: Work): number | null {
     const candidates: number[] = []
     for (const rule of w.state.rules) {
-      if (rule.pendingChange) candidates.push(rule.pendingChange.effectiveAt)
       const rt = w.state.runtime[rule.id]
       if (rt && isActiveRule(rule)) {
         const at = nextWakeAt(rt, rule)
         if (at !== null) candidates.push(at)
       }
     }
-    if (w.state.settings.pendingCooldown) candidates.push(w.state.settings.pendingCooldown.effectiveAt)
     if (candidates.length === 0) return null
     return Math.max(Math.min(...candidates), w.now + MIN_WAKE_DELAY_MS)
   }

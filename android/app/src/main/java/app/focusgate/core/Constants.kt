@@ -13,7 +13,6 @@ val CHECKIN_OPTIONS_MIN = listOf(5, 10, 15, 30)
 const val CHECKIN_REPROMPT_MS = 120_000L
 const val ESCALATE_MIN_INTERVAL_MIN = 1
 const val EMERGENCY_UNLOCK_MIN = 5
-const val DEFAULT_COOLDOWN_MIN = 10
 
 /** 新规则默认的离开宽限秒数:离开期间会话暂停,超过它没回来才结束 */
 const val DEFAULT_GRACE_LEAVE_SEC = 600
@@ -41,10 +40,11 @@ val FocusJsonPretty: Json = Json(from = FocusJson) { prettyPrint = true }
  * id: 规则 ID
  * deviceId: 当前设备标识
  * now: 当前时间戳
+ * name: 规则名称,界面可以按当前语言传入
  */
-fun createDefaultRule(id: String, deviceId: String, now: Long): GuardRule = GuardRule(
+fun createDefaultRule(id: String, deviceId: String, now: Long, name: String = "新规则"): GuardRule = GuardRule(
     id = id,
-    name = "新规则",
+    name = name,
     graceLeaveSec = DEFAULT_GRACE_LEAVE_SEC,
     deviceId = deviceId,
     updatedAt = now,

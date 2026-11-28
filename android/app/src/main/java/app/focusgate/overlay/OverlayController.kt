@@ -18,6 +18,8 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import app.focusgate.R
+import app.focusgate.Str
 import app.focusgate.core.CheckInAnswer
 import app.focusgate.core.FinishAnswer
 import app.focusgate.engine.Badge
@@ -44,6 +46,9 @@ private data class Btn(val text: String, val primary: Boolean, val action: () ->
 
 private const val BUTTON_TAG = "focusgate-button"
 private const val TITLE_TAG = "focusgate-title"
+
+/** 角标的大致高度(dp),用来在状态栏里垂直居中 */
+private const val BADGE_HEIGHT_DP = 18
 
 /**
  * card: 卡片底色
@@ -110,7 +115,7 @@ private val DarkPalette = Palette(
 )
 
 /**
- * 浮层控制器:前台是受控应用且有进行中的会话时,在它上方显示倒计时角标;
+ * 浮层控制器:前台是受控应用且有进行中的会话时,在状态栏位置显示一个只有倒计时的小角标(不可触摸,不挡应用);
  * 目标询问弹出时显示“完成了吗”卡片。用无障碍覆盖窗口和普通 View 实现,不依赖 Compose,
  * 也不需要“显示在其他应用上层”权限。
  *
@@ -227,9 +232,12 @@ class OverlayController(
         if (badgeView != null) return
         val tv = TextView(service).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            // 只显示倒计时:字小、半透明、不可触摸,放在状态栏那一条里,不挡住应用本身的任何控件
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            setPadding(dp(7), dp(2), dp(7), dp(2))
             background = badgeBackground(false)
         }
         val params = WindowManager.LayoutParams(
@@ -242,9 +250,10 @@ class OverlayController(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = dp(12)
-            y = dp(56)
-            title = "FocusGate:badge"
+            // 避开右侧的信号、电量图标,竖直方向在状态栏中间
+            x = dp(104)
+            y = maxOf(0, (statusBarHeight() - dp(BADGE_HEIGHT_DP)) / 2)
+            title = "Attention:badge"
         }
         try {
             wm.addView(tv, params)
@@ -260,24 +269,24 @@ class OverlayController(
         val (text, warn) = badgeText(badge)
         tv.text = text
         tv.background = badgeBackground(warn)
+        // 询问卡片弹出时角标没有意义(卡片本身就在问),隐藏掉
+        tv.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
 
+    /** 角标内容只有一个倒计时(mm:ss);最后一分钟换成警示色。等待回答时为空,角标隐藏 */
     private fun badgeText(badge: Badge): Pair<String, Boolean> = when (badge.kind) {
         BadgeKind.TIME_LEFT -> {
             val left = (badge.targetAt ?: 0) - clock.now()
-            "剩余 ${formatCountdown(left)}" to (left < 60_000)
+            formatCountdown(left) to (left < 60_000)
         }
-        BadgeKind.NEXT_CHECK_IN -> {
-            val left = (badge.targetAt ?: 0) - clock.now()
-            "${shorten(badge.goalText)}· ${formatCountdown(left)} 后询问" to false
-        }
-        BadgeKind.AWAITING -> "${shorten(badge.goalText)}· 等你回答" to false
+        BadgeKind.NEXT_CHECK_IN -> formatCountdown((badge.targetAt ?: 0) - clock.now()) to false
+        BadgeKind.AWAITING -> "" to false
     }
 
-    private fun shorten(goal: String?): String {
-        val g = goal.orEmpty().trim()
-        if (g.isEmpty()) return ""
-        return if (g.length > 8) g.take(8) + "… " else "$g "
+    /** 状态栏高度,取不到时按 24dp 估算 */
+    private fun statusBarHeight(): Int {
+        val id = service.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) service.resources.getDimensionPixelSize(id) else dp(24)
     }
 
     private fun removeBadge() {
@@ -293,7 +302,7 @@ class OverlayController(
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT,
-    ).apply { title = "FocusGate:card" }
+    ).apply { title = "Attention:card" }
 
     private fun removeCard() {
         cardView?.let { runCatching { wm.removeView(it) } }
@@ -302,25 +311,25 @@ class OverlayController(
     }
 
     private fun buildPromptCard(prompt: Prompt): View = card(
-        title = "目标完成了吗?",
+        title = Str.get(R.string.overlay_title),
         goal = prompt.goalText,
-        tip = if (prompt.notYetStreak > 0) "已经连续 ${prompt.notYetStreak} 次还没完成,还差 ${maxOf(0, prompt.maxNotDoneCount - prompt.notYetStreak)} 次会提醒你离开。" else null,
+        tip = if (prompt.notYetStreak > 0) Str.get(R.string.overlay_tip_streak, prompt.notYetStreak, maxOf(0, prompt.maxNotDoneCount - prompt.notYetStreak)) else null,
         buttons = listOf(
-            Btn("完成了", true) { answer(prompt.ruleId, CheckInAnswer.DONE, prompt) },
-            Btn("还没", false) { answer(prompt.ruleId, CheckInAnswer.NOT_YET, prompt) },
-            Btn("放弃", false) { answer(prompt.ruleId, CheckInAnswer.GIVE_UP, prompt) },
+            Btn(Str.get(R.string.overlay_done), true) { answer(prompt.ruleId, CheckInAnswer.DONE, prompt) },
+            Btn(Str.get(R.string.overlay_not_yet), false) { answer(prompt.ruleId, CheckInAnswer.NOT_YET, prompt) },
+            Btn(Str.get(R.string.overlay_give_up), false) { answer(prompt.ruleId, CheckInAnswer.GIVE_UP, prompt) },
         ),
     )
 
     private fun buildSuggestCard(badge: Badge): View = card(
-        title = "要不要先离开?",
+        title = Str.get(R.string.overlay_leave_title),
         goal = badge.goalText,
-        tip = "已经连续 $suggestStreak 次还没完成了。建议先离开,换个时间再来;留下的话,询问会更频繁。",
+        tip = Str.get(R.string.overlay_leave_tip, suggestStreak),
         buttons = listOf(
-            Btn("结束并离开", true) {
+            Btn(Str.get(R.string.overlay_leave), true) {
                 scope.launch { engine.finish(badge.ruleId, FinishAnswer.GIVE_UP, leave = true) }
             },
-            Btn("继续", false) {
+            Btn(Str.get(R.string.overlay_stay), false) {
                 suggestLeaveRule = null
                 render(model)
             },
@@ -405,10 +414,10 @@ class OverlayController(
         return if (night == Configuration.UI_MODE_NIGHT_YES) DarkPalette else LightPalette
     }
 
-    /** 角标底:半透明深色圆角药丸 + 一圈细白边;最后一分钟换成警示色 */
+    /** 角标底:半透明深色小圆角;最后一分钟换成警示色 */
     private fun badgeBackground(warn: Boolean): GradientDrawable {
         val pal = palette()
-        return rounded(if (warn) pal.warn else pal.glass, dp(22)).apply { setStroke(dp(1), 0x26FFFFFF) }
+        return rounded(withAlpha(if (warn) pal.warn else pal.glass, if (warn) 0xE6 else 0xB8), dp(9))
     }
 
     private fun withAlpha(color: Int, alpha: Int): Int = (color and 0x00FFFFFF) or (alpha shl 24)

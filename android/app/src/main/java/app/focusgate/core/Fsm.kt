@@ -38,6 +38,8 @@ private fun newSession(
     checkInIntervalMin: Int? = null,
     nextCheckInAt: Long? = null,
     emergency: Boolean? = null,
+    targetValue: String? = null,
+    targetLabel: String? = null,
 ): Session = Session(
     id = id,
     ruleId = ruleId,
@@ -48,6 +50,9 @@ private fun newSession(
     checkInIntervalMin = checkInIntervalMin,
     nextCheckInAt = nextCheckInAt,
     emergency = emergency,
+    // 空串当作没带,与 Chrome 端一致(跨端测试向量按“没有这个键”比较)
+    targetValue = targetValue?.takeIf { it.isNotEmpty() },
+    targetLabel = targetLabel?.takeIf { it.isNotEmpty() },
     checkIns = emptyList(),
     status = SessionStatus.ACTIVE,
     deviceId = ctx.deviceId,
@@ -95,10 +100,10 @@ private fun settle(runtime: RuleRuntime, rule: GuardRule, at: Long, ctx: FsmCont
 
         if (s.mode == SessionMode.TIME) {
             if (s.leftAt != null) {
-                // 离开期间时间暂停,不会到期;只有宽限期结束会让会话以完成收场,结束时刻是离开的那一刻
+                // 离开期间时间暂停,不会到期;只有宽限期结束会让会话结束,结束时刻是离开的那一刻
                 if (leaveEnd <= at) {
                     rt = rt.copy(session = null)
-                    effects += SessionEndedEffect(finish(s, SessionStatus.COMPLETED, s.leftAt, at, ctx))
+                    effects += SessionEndedEffect(finish(s, SessionStatus.ENDED, s.leftAt, at, ctx))
                 }
             } else {
                 val deadline = s.deadlineAt ?: Long.MAX_VALUE
@@ -112,10 +117,10 @@ private fun settle(runtime: RuleRuntime, rule: GuardRule, at: Long, ctx: FsmCont
                 }
             }
         } else if (s.leftAt != null) {
-            // 离开期间询问计时暂停;宽限期结束按放弃收场,结束时刻是离开的那一刻
+            // 离开期间询问计时暂停;宽限期结束会话就结束,结束时刻是离开的那一刻
             if (leaveEnd <= at) {
                 rt = rt.copy(session = null)
-                effects += SessionEndedEffect(finish(s, SessionStatus.ABANDONED, s.leftAt, at, ctx))
+                effects += SessionEndedEffect(finish(s, SessionStatus.ENDED, s.leftAt, at, ctx))
             }
         } else {
             val nextCheckInAt = s.nextCheckInAt ?: Long.MAX_VALUE
@@ -178,6 +183,8 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
                     startedAt = at,
                     ctx = ctx,
                     deadlineAt = at + event.durationMin * MINUTE_MS,
+                    targetValue = event.targetValue,
+                    targetLabel = event.targetLabel,
                 )
                 FsmResult(rt.copy(session = session), effects + AllowEffect)
             }
@@ -199,6 +206,8 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
                     goalText = event.goalText.trim(),
                     checkInIntervalMin = event.intervalMin,
                     nextCheckInAt = at + event.intervalMin * MINUTE_MS,
+                    targetValue = event.targetValue,
+                    targetLabel = event.targetLabel,
                 )
                 FsmResult(rt.copy(session = session), effects + AllowEffect)
             }
@@ -213,8 +222,7 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
                 val base = s.copy(awaitingAnswerSince = null, checkIns = checkIns)
 
                 if (event.answer == CheckInAnswer.DONE || event.answer == CheckInAnswer.GIVE_UP) {
-                    val status = if (event.answer == CheckInAnswer.DONE) SessionStatus.COMPLETED else SessionStatus.ABANDONED
-                    val ended = finish(base, status, at, at, ctx)
+                    val ended = finish(base, SessionStatus.ENDED, at, at, ctx)
                     FsmResult(rt.copy(session = null), effects + SessionEndedEffect(ended))
                 } else {
                     val streak = checkIns.takeLastWhile { it.answer == CheckInAnswer.NOT_YET }.size
@@ -239,8 +247,7 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
             if (s == null || s.mode != SessionMode.GOAL) {
                 reject(RejectReason.NO_GOAL_SESSION)
             } else {
-                val status = if (event.answer == FinishAnswer.DONE) SessionStatus.COMPLETED else SessionStatus.ABANDONED
-                FsmResult(rt.copy(session = null), effects + SessionEndedEffect(finish(s, status, at, at, ctx)))
+                FsmResult(rt.copy(session = null), effects + SessionEndedEffect(finish(s, SessionStatus.ENDED, at, at, ctx)))
             }
         }
 
@@ -280,6 +287,8 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
                         ctx = ctx,
                         deadlineAt = at + EMERGENCY_UNLOCK_MIN * MINUTE_MS,
                         emergency = true,
+                        targetValue = event.targetValue,
+                        targetLabel = event.targetLabel,
                     )
                     rt = rt.copy(lockedUntil = null, session = session, emergencyDay = today, emergencyUsed = used + 1)
                     FsmResult(rt, effects + AllowEffect)

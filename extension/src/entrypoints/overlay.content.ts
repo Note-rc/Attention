@@ -2,8 +2,9 @@ import { browser } from 'wxt/browser'
 import { defineContentScript } from 'wxt/utils/define-content-script'
 import type { ContentScriptContext } from 'wxt/utils/content-script-context'
 import { send, type PageState } from '@/engine/messages'
+import { localeReady, t } from '@/i18n'
 
-// 浮层:在命中会话的页面右下角显示倒计时 / 目标,到点时弹出“完成了吗?”。
+// 浮层:在命中会话的页面右下角只显示一个小小的倒计时(不拦截鼠标,不挡住页面操作),到点时弹出“完成了吗?”。
 // 通过 scripting.executeScript 按需注入(registration: 'runtime'),不在 manifest 里声明。
 
 const HOST_ID = '__focus_gate_overlay__'
@@ -17,20 +18,13 @@ const CSS = `
 @keyframes rise { from { opacity: 0; transform: translateY(10px) scale(0.985); } }
 @keyframes fade { from { opacity: 0; } }
 .badge {
-  position: fixed; right: 18px; bottom: 18px; max-width: 340px;
-  background: rgba(20, 19, 44, 0.84); color: #fff; border-radius: 20px;
-  -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 10px 16px; font-size: 13px; line-height: 1.5;
-  box-shadow: 0 14px 34px -10px rgba(20, 16, 80, 0.55); display: none; flex-direction: column; gap: 6px;
+  position: fixed; right: 12px; bottom: 12px; display: none; pointer-events: none;
+  background: rgba(20, 19, 44, 0.6); color: #fff; border-radius: 999px; padding: 3px 10px;
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+  font: 600 12px/1.4 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  letter-spacing: -0.01em; font-variant-numeric: tabular-nums; opacity: 0.85;
   animation: fade 0.25s ease-out;
 }
-.badge .main { display: flex; gap: 10px; align-items: baseline; }
-.badge .time { font: 600 20px/1.1 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.badge .text { opacity: 0.92; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.badge .sub { opacity: 0.6; font-size: 12px; }
-.badge .actions { display: none; gap: 6px; }
-.badge:hover .actions { display: flex; }
 .btn {
   border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.06); color: #fff;
   border-radius: 999px; padding: 4px 13px; font-size: 12px; font-weight: 500; cursor: pointer;
@@ -99,29 +93,20 @@ function build(root: ShadowRoot) {
   const style = el('style')
   style.textContent = CSS
 
+  // 角标只有倒计时一个数字:没有文字、没有按钮,也不响应鼠标
   const badge = el('div', 'badge')
-  const main = el('div', 'main')
-  const time = el('span', 'time')
-  const text = el('span', 'text')
-  main.append(time, text)
-  const sub = el('div', 'sub')
-  const actions = el('div', 'actions')
-  const finishBtn = el('button', 'btn primary', '已完成')
-  const giveUpBtn = el('button', 'btn', '放弃')
-  actions.append(finishBtn, giveUpBtn)
-  badge.append(main, sub, actions)
 
   const backdrop = el('div', 'backdrop')
   const dialog = el('div', 'dialog')
-  const title = el('h2', undefined, '目标完成了吗?')
+  const title = el('h2', undefined, t('overlay.title'))
   const goal = el('div', 'goal')
   const tip = el('div', 'tip')
   const row = el('div', 'row')
-  const doneBtn = el('button', 'btn primary', '完成了')
-  const notYetBtn = el('button', 'btn', '还没')
-  const abandonBtn = el('button', 'btn ghost', '放弃')
-  const leaveBtn = el('button', 'btn primary', '结束并离开')
-  const continueBtn = el('button', 'btn', '继续')
+  const doneBtn = el('button', 'btn primary', t('overlay.done'))
+  const notYetBtn = el('button', 'btn', t('overlay.notYet'))
+  const abandonBtn = el('button', 'btn ghost', t('overlay.giveUp'))
+  const leaveBtn = el('button', 'btn primary', t('overlay.leave'))
+  const continueBtn = el('button', 'btn', t('overlay.stay'))
   leaveBtn.style.display = 'none'
   continueBtn.style.display = 'none'
   row.append(doneBtn, notYetBtn, abandonBtn, leaveBtn, continueBtn)
@@ -130,7 +115,7 @@ function build(root: ShadowRoot) {
 
   root.append(style, badge, backdrop)
   return {
-    badge, time, text, sub, finishBtn, giveUpBtn,
+    badge,
     backdrop, title, goal, tip, doneBtn, notYetBtn, abandonBtn, leaveBtn, continueBtn,
   }
 }
@@ -188,29 +173,24 @@ function install(ctx: ContentScriptContext) {
       return
     }
     const now = serverNow()
-    els.badge.style.display = 'flex'
-    if (s.mode === 'time') {
-      els.time.textContent = countdown((s.deadlineAt ?? now) - now)
-      els.text.textContent = s.ruleName
-      els.sub.textContent = '时间到后会拦截此页面'
-      els.finishBtn.style.display = 'none'
-      els.giveUpBtn.style.display = 'none'
+    // 等待回答时会弹出对话框,此时不再显示角标
+    const awaiting = s.mode === 'goal' && s.awaitingAnswerSince !== undefined
+    const until = s.mode === 'time' ? s.deadlineAt : s.nextCheckInAt
+    if (awaiting || until === undefined) {
+      els.badge.style.display = 'none'
     } else {
-      els.time.textContent = s.awaitingAnswerSince !== undefined ? '待回答' : countdown((s.nextCheckInAt ?? now) - now)
-      els.text.textContent = s.goalText ?? ''
-      els.sub.textContent = s.awaitingAnswerSince !== undefined ? '请回答“完成了吗?”' : '距离下次询问'
-      els.finishBtn.style.display = ''
-      els.giveUpBtn.style.display = ''
+      els.badge.style.display = 'block'
+      els.badge.textContent = countdown(until - now)
     }
 
     // “建议离开”的提示在回答“还没”之后出现,此时已经不是待回答阶段,所以单独用一个标记
     const asking = s.phase === 'checkIn'
     els.backdrop.style.display = asking || suggestLeave ? 'flex' : 'none'
     if (asking || suggestLeave) {
-      els.title.textContent = suggestLeave ? '要不要先离开?' : '目标完成了吗?'
+      els.title.textContent = t(suggestLeave ? 'overlay.leaveTitle' : 'overlay.title')
       els.goal.textContent = s.goalText ?? ''
       els.tip.style.display = suggestLeave ? 'block' : 'none'
-      els.tip.textContent = `已经连续 ${s.notYetStreak} 次还没完成了。建议先离开,换个时间再来;留下的话,询问会更频繁。`
+      els.tip.textContent = t('overlay.leaveTip', { n: s.notYetStreak })
       els.doneBtn.style.display = suggestLeave ? 'none' : ''
       els.notYetBtn.style.display = suggestLeave ? 'none' : ''
       els.abandonBtn.style.display = suggestLeave ? 'none' : ''
@@ -227,8 +207,6 @@ function install(ctx: ContentScriptContext) {
     }
   }
 
-  els.finishBtn.addEventListener('click', () => act(() => send({ type: 'session:finish', ruleId: state?.ruleId ?? '', answer: 'done' })))
-  els.giveUpBtn.addEventListener('click', () => act(() => send({ type: 'session:finish', ruleId: state?.ruleId ?? '', answer: 'giveUp' })))
   els.doneBtn.addEventListener('click', () => act(() => send({ type: 'session:answer', ruleId: state?.ruleId ?? '', answer: 'done' })))
   els.abandonBtn.addEventListener('click', () => act(() => send({ type: 'session:answer', ruleId: state?.ruleId ?? '', answer: 'giveUp' })))
   els.notYetBtn.addEventListener('click', () =>
@@ -285,6 +263,12 @@ export default defineContentScript({
     const previous = window.__focusGateCtx
     if (previous && previous.isValid && document.getElementById(HOST_ID)) return
     window.__focusGateCtx = ctx
-    install(ctx)
+    // main 必须同步返回:后台是用 scripting.executeScript 注入的,会等脚本返回值;
+    // 如果这里返回一个 Promise,页面在等待期间跳转时注入调用可能一直不返回,把后台的操作队列卡死。
+    // 所以语言偏好读完之后再在回调里画界面,文案才不会先显示成默认语言。
+    void localeReady.then(() => {
+      // 等待期间可能又被注入了一次,只让最后一个实例继续
+      if (ctx.isValid && window.__focusGateCtx === ctx) install(ctx)
+    })
   },
 })

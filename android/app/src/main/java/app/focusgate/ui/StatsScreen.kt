@@ -25,18 +25,24 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import app.focusgate.R
+import app.focusgate.Str
 import app.focusgate.core.Session
 import app.focusgate.core.SessionMode
 import app.focusgate.core.SessionStatus
 import app.focusgate.core.usedMs
 import app.focusgate.data.AppState
 import app.focusgate.engine.AppClock
+import app.focusgate.engine.Totals
 import app.focusgate.engine.dailyBuckets
+import app.focusgate.engine.perTargetTotals
+import app.focusgate.engine.targetNameOf
 import app.focusgate.engine.totalsOf
 import app.focusgate.engine.withinDays
 
-private val RANGES = listOf(1 to "今天", 7 to "近 7 天", 30 to "近 30 天")
+private val RANGES = listOf(1 to R.string.stats_range_today, 7 to R.string.stats_range_7, 30 to R.string.stats_range_30)
 
 @Composable
 private fun Metric(title: String, value: String, note: String? = null, modifier: Modifier = Modifier) {
@@ -71,20 +77,19 @@ private fun BarChart(values: List<Int>, firstLabel: String, lastLabel: String) {
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(firstLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("最高 ${formatMinutes(top)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.stats_peak, formatMinutes(top)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(lastLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 private fun statusTone(status: SessionStatus): Tone = when (status) {
     SessionStatus.ACTIVE -> Tone.INFO
-    SessionStatus.COMPLETED -> Tone.OK
+    SessionStatus.ENDED -> Tone.OK
     SessionStatus.EXPIRED -> Tone.DANGER
-    SessionStatus.ABANDONED -> Tone.WARN
 }
 
 /**
- * 统计页:选一个时间范围,看打开次数、总用时、目标完成率、每日用时,以及各规则和最近的会话。
+ * 统计页:选一个时间范围,看打开次数、总用时、超时和放弃次数、每日用时,以及各规则和最近的会话。
  *
  * state: 当前全部状态
  * now: 当前时间,进行中的会话按它计时
@@ -102,54 +107,63 @@ fun StatsScreen(state: AppState, now: Long, modifier: Modifier = Modifier) {
     val inRange = withinDays(all, now, tz, days)
     val totals = totalsOf(inRange, now)
     val buckets = dailyBuckets(all, now, tz, minOf(days, 14))
-    val ruleName = { id: String -> state.rules.firstOrNull { it.id == id }?.name ?: "(已删除)" }
-    val perRule = inRange.groupBy { it.ruleId }.map { (id, list) -> id to totalsOf(list, now) }.sortedByDescending { it.second.minutes }
+    val deletedLabel = stringResource(R.string.stats_rule_deleted)
+    val ruleName = { id: String -> state.rules.firstOrNull { it.id == id }?.name ?: deletedLabel }
+    val perRule = inRange.groupBy { it.ruleId }.map { (id, list) -> Triple(id, totalsOf(list, now), perTargetTotals(list, now)) }.sortedByDescending { it.second.minutes }
     val recent = inRange.sortedByDescending { it.startedAt }.take(30)
-    val rate = if (totals.goalTotal > 0) "${Math.round(totals.goalDone * 100.0 / totals.goalTotal)}%" else "—"
 
     Column(
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SegmentedControl(RANGES.map { it.first }, days, { d -> RANGES.first { it.first == d }.second }, { days = it })
+        SegmentedControl(RANGES.map { it.first }, days, { d -> Str.get(RANGES.first { it.first == d }.second) }, { days = it })
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Metric("打开次数", "${totals.count}", modifier = Modifier.weight(1f))
-            Metric("总用时", if (totals.minutes == 0 && totals.count > 0) "不到 1 分钟" else formatMinutes(totals.minutes), modifier = Modifier.weight(1f))
+            Metric(stringResource(R.string.stats_opens), "${totals.count}", modifier = Modifier.weight(1f))
+            Metric(stringResource(R.string.stats_total_time), if (totals.minutes == 0 && totals.count > 0) stringResource(R.string.fmt_under_minute) else formatMinutes(totals.minutes), modifier = Modifier.weight(1f))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Metric("目标完成率", rate, "${totals.goalDone} / ${totals.goalTotal}", Modifier.weight(1f))
-            Metric("超时被拦截", "${totals.expired}", "放弃 ${totals.abandoned} 次", Modifier.weight(1f))
-        }
+        Metric(stringResource(R.string.stats_expired), "${totals.expired}", modifier = Modifier.fillMaxWidth())
 
         if (days > 1) {
             Panel {
-                Text("每日用时", style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.stats_daily), style = MaterialTheme.typography.titleSmall)
                 BarChart(buckets.map { it.minutes }, buckets.firstOrNull()?.day?.drop(5).orEmpty(), buckets.lastOrNull()?.day?.drop(5).orEmpty())
             }
         }
 
         if (perRule.isNotEmpty()) {
             Panel {
-                Text("各规则", style = MaterialTheme.typography.titleSmall)
-                perRule.forEachIndexed { i, (id, t) ->
+                Text(stringResource(R.string.stats_per_rule), style = MaterialTheme.typography.titleSmall)
+                perRule.forEachIndexed { i, (id, t, targets) ->
                     if (i > 0) HorizontalDivider()
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(ruleName(id), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        Text(
-                            "${t.count} 次 · ${formatMinutes(t.minutes)}" + if (t.goalTotal > 0) " · 目标 ${t.goalDone}/${t.goalTotal}" else "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Text(totalsLine(t), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    // 规则下面再按应用拆开,一条规则管多个应用时能看出时间花在哪个应用上
+                    targets.forEach { target ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (target.key.isNotEmpty()) AppIcon(target.key, size = 20.dp)
+                            Text(
+                                target.name ?: stringResource(R.string.stats_unrecorded),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(totalsLine(target.totals), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
         }
 
         Panel {
-            Text("最近的会话", style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.stats_recent), style = MaterialTheme.typography.titleSmall)
             if (recent.isEmpty()) {
-                Text("这段时间还没有记录。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.stats_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             recent.forEachIndexed { i, s ->
                 if (i > 0) HorizontalDivider()
@@ -164,14 +178,21 @@ private fun SessionRow(s: Session, ruleName: String, now: Long) {
     val minutes = maxOf(1, Math.round(usedMs(s, now) / 60_000.0).toInt())
     val content = when {
         s.mode == SessionMode.GOAL -> s.goalText.orEmpty()
-        s.emergency == true -> "紧急解锁"
-        else -> "时间控制"
+        s.emergency == true -> stringResource(R.string.stats_emergency)
+        else -> stringResource(R.string.mode_time)
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
             Text("$ruleName · $content", style = MaterialTheme.typography.bodyMedium)
-            Text("${formatDateTime(s.startedAt)} · ${formatMinutes(minutes)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // 显示是哪个应用打开的;旧记录没有应用信息时不显示这一项
+            val target = targetNameOf(s)
+            val detail = listOfNotNull(target, formatDateTime(s.startedAt), formatMinutes(minutes)).joinToString(" · ")
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Badge(statusLabel(s.status), statusTone(s.status))
     }
 }
+
+/** 一行汇总:次数和用时 */
+@Composable
+private fun totalsLine(t: Totals): String = stringResource(R.string.stats_row, t.count, formatMinutes(t.minutes))

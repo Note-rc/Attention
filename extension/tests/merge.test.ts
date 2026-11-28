@@ -9,13 +9,13 @@ describe('mergeRules - 测试向量', () => {
     it(c.name, () => {
       const local = c.local.map((o: object) => buildRule(vector.baseRule, o))
       const remote = c.remote.map((o: object) => buildRule(vector.baseRule, o))
-      const result = mergeRules(local, remote, c.now, c.ctx)
+      const result = mergeRules(local, remote)
       expectSubset(
         c.expect.map((e: object) => buildRuleExpect(e)),
         result,
       )
       // 幂等:再合并一次同样的远端数据,结果不变
-      expect(mergeRules(result, remote, c.now + 1, c.ctx)).toEqual(result)
+      expect(mergeRules(result, remote)).toEqual(result)
     })
   }
 })
@@ -42,7 +42,7 @@ describe('mergeSettings - 测试向量', () => {
     it(c.name, () => {
       const local = buildSettings(vector.baseSettings, c.local)
       const remote = buildSettings(vector.baseSettings, c.remote)
-      expectSubset(c.expect, mergeSettings(local, remote, c.now))
+      expectSubset(c.expect, mergeSettings(local, remote))
     })
   }
 })

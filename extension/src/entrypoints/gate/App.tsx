@@ -4,16 +4,12 @@ import { goalLength } from '@/core/fsm'
 import type { GateInfo } from '@/engine/messages'
 import { send } from '@/engine/messages'
 import { buildPageUrl, parsePageParams, safeHttpUrl } from '@/engine/pageUrl'
+import { t } from '@/i18n'
 import { errorText } from '@/ui/errors'
 import { formatMinutes, shortUrl } from '@/ui/format'
 import Logo from '@/ui/Logo'
 
 type Mode = 'time' | 'goal'
-
-const ENDED_TEXT: Record<string, { text: string; cls: string }> = {
-  completed: { text: '上一个目标已完成,做得好。如果还要继续,请重新设定。', cls: 'banner-ok' },
-  abandoned: { text: '上一个目标已放弃。想继续的话,重新写下这次要做什么。', cls: 'banner-warn' },
-}
 
 export default function App() {
   const params = useMemo(() => parsePageParams(location.href), [])
@@ -68,10 +64,17 @@ export default function App() {
     if (busy || !info) return
     setBusy(true)
     setError('')
+    // 把要打开的网址一并带上,会话里会记下是哪个网站触发的,统计里按它展示
     const res =
       mode === 'time'
-        ? await send({ type: 'session:startTime', ruleId, durationMin: duration })
-        : await send({ type: 'session:startGoal', ruleId, goalText: goal.trim(), intervalMin: interval })
+        ? await send({ type: 'session:startTime', ruleId, durationMin: duration, url: target ?? undefined })
+        : await send({
+            type: 'session:startGoal',
+            ruleId,
+            goalText: goal.trim(),
+            intervalMin: interval,
+            url: target ?? undefined,
+          })
     if (res.ok) return goTo(target ?? `https://${info.host}/`)
     setBusy(false)
     setError(errorText(res))
@@ -82,14 +85,14 @@ export default function App() {
       <div className="page">
         <div className="card stack center">
           <Logo size={44} />
-          <h2>链接已失效</h2>
-          <p className="muted">没有找到要打开的网址,请直接在地址栏重新输入。</p>
+          <h2>{t('gate.invalidTitle')}</h2>
+          <p className="muted">{t('gate.invalidBody')}</p>
         </div>
       </div>
     )
   }
 
-  if (!info) return <div className="page muted">加载中…</div>
+  if (!info) return <div className="page muted">{t('common.loading')}</div>
 
   const goalOk = goalLength(goal) >= info.goalMinLength
   const canStart = mode === 'time' ? true : goalOk
@@ -103,32 +106,32 @@ export default function App() {
             <span className="badge badge-primary">{info.ruleName}</span>
             {info.todayCount > 0 && (
               <span className="small muted">
-                今天已打开 {info.todayCount} 次 · {formatMinutes(info.todayMinutes)}
+                {t('gate.todayStat', { count: info.todayCount, time: formatMinutes(info.todayMinutes) })}
               </span>
             )}
           </div>
-          <h1>先停一下</h1>
+          <h1>{t('gate.title')}</h1>
           <p className="muted">
-            准备打开 <b>{target ? shortUrl(target) : info.host}</b>
+            {t('gate.opening')} <b>{target ? shortUrl(target) : info.host}</b>
           </p>
         </div>
 
-        {ended && ENDED_TEXT[ended] && <div className={`banner ${ENDED_TEXT[ended].cls}`}>{ENDED_TEXT[ended].text}</div>}
+        {ended === 'ended' && <div className="banner">{t('gate.ended')}</div>}
 
         {info.mode === 'ask' && (
           <div className="seg" role="tablist">
             <button type="button" aria-pressed={mode === 'time'} onClick={() => setMode('time')}>
-              时间控制
+              {t('mode.time')}
             </button>
             <button type="button" aria-pressed={mode === 'goal'} onClick={() => setMode('goal')}>
-              计划目标
+              {t('mode.goal')}
             </button>
           </div>
         )}
 
         {mode === 'time' ? (
           <div className="stack-sm">
-            <h3>这次打算看多久?</h3>
+            <h3>{t('gate.howLong')}</h3>
             <div className="chips">
               {info.durationOptionsMin.map((m) => (
                 <button key={m} type="button" className="chip" aria-pressed={duration === m} onClick={() => setDuration(m)}>
@@ -136,25 +139,23 @@ export default function App() {
                 </button>
               ))}
             </div>
-            <p className="small muted">时间一到页面会被拦截,不能续时。</p>
+            <p className="small muted">{t('gate.timeNote')}</p>
           </div>
         ) : (
           <div className="stack">
             <label className="field">
-              这次打开是为了做什么?
+              {t('gate.goalLabel')}
               <textarea
                 autoFocus
                 value={goal}
                 maxLength={140}
-                placeholder="例如:查一下 React 19 的 use 用法,看完就走"
+                placeholder={t('gate.goalPlaceholder')}
                 onChange={(e) => setGoal(e.target.value)}
               />
-              <span className="hint">
-                至少 {info.goalMinLength} 个字 · 已写 {goalLength(goal)}
-              </span>
+              <span className="hint">{t('gate.goalHint', { min: info.goalMinLength, len: goalLength(goal) })}</span>
             </label>
             <div className="stack-sm">
-              <h3>每隔多久问我一次是否完成?</h3>
+              <h3>{t('gate.intervalQ')}</h3>
               <div className="chips">
                 {info.checkInOptionsMin.map((m) => (
                   <button key={m} type="button" className="chip" aria-pressed={interval === m} onClick={() => setIntervalMin(m)}>
@@ -170,10 +171,10 @@ export default function App() {
 
         <div className="stack-sm">
           <button type="button" className="btn btn-primary btn-block" disabled={!canStart || busy} onClick={start}>
-            {mode === 'time' ? `开始,限时 ${formatMinutes(duration)}` : '开始'}
+            {mode === 'time' ? t('gate.startTimed', { t: formatMinutes(duration) }) : t('gate.start')}
           </button>
           <button type="button" className="btn btn-ghost btn-block" onClick={closeTab}>
-            算了,不看了
+            {t('gate.leave')}
           </button>
         </div>
       </div>

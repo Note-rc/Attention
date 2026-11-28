@@ -8,7 +8,7 @@ nextWakeAt(runtime, rule) -> timestamp | null
 ```
 
 - `runtime`:该规则的运行态 `RuleRuntime`
-- `rule`:该规则当前生效的 `GuardRule`(调用方先应用到期的 `pendingChange`)
+- `rule`:该规则当前的 `GuardRule`
 - `ctx`:`{ deviceId, tzOffsetMin }`
 - 不读时钟:时间只来自事件的 `at`;不生成 ID:会话 ID 由事件传入
 
@@ -40,14 +40,16 @@ stateDiagram-v2
 ## 事件
 
 - `open { at }`:用户打开了受控目标
-- `startTime { at, sessionId, durationMin }`:在 Gate 里选择时间控制
-- `startGoal { at, sessionId, goalText, intervalMin }`:在 Gate 里填写目标
+- `startTime { at, sessionId, durationMin, targetValue?, targetLabel? }`:在 Gate 里选择时间控制
+- `startGoal { at, sessionId, goalText, intervalMin, targetValue?, targetLabel? }`:在 Gate 里填写目标
 - `tick { at }`:定时唤醒,推进时间相关的转移
 - `answer { at, answer }`:回答询问,`answer` 为 `done` / `notYet` / `giveUp`
 - `finish { at, answer }`:用户在目标会话中主动结束(不必等询问),`answer` 为 `done` / `giveUp`
 - `leave { at }`:用户离开了目标(所有该目标的标签页或界面都已关闭)
 - `return { at }`:用户回到了目标
-- `emergencyUnlock { at, sessionId }`:紧急解锁
+- `emergencyUnlock { at, sessionId, targetValue?, targetLabel? }`:紧急解锁
+
+`targetValue` / `targetLabel` 是可选的:调用方告诉状态机“这次是哪个网站/应用触发的”(域名或包名、展示名)。状态机不解释它们,只原样写进新建会话的同名字段,供统计按网站/应用展示。为空串或没带时,会话里**不写**这两个字段(序列化时省略,不要写成 `null` 或空串),这样没有目标信息的旧向量和旧数据保持不变。
 
 ## 效果
 
@@ -69,14 +71,14 @@ stateDiagram-v2
 
 **时间控制会话**:
 
-1. 已离开(`leftAt` 不为空):不会到期。若 `leaveEnd <= at`:会话结束,`status=completed`,`endedAt=leftAt`,效果 `sessionEnded`。
+1. 已离开(`leftAt` 不为空):不会到期。若 `leaveEnd <= at`:会话结束,`status=ended`,`endedAt=leftAt`,效果 `sessionEnded`。
 2. 未离开:若 `s.deadlineAt <= at`:`status=expired`,`endedAt=deadlineAt`;若 `rule.lockoutMin > 0` 则 `lockedUntil = deadlineAt + lockoutMin * 60000`;效果 `sessionEnded`、`block { reason: expired }`。
 
 `deadlineAt` 的含义是“如果从现在起一直在使用,到这个时刻用完”。已离开的会话里它是离开前的旧值,界面要显示剩余时间时,用 `deadlineAt - leftAt`。
 
 **目标会话**:
 
-1. 已离开且 `leaveEnd <= at`:会话结束,`status=abandoned`,`endedAt=leftAt`,效果 `sessionEnded`。
+1. 已离开且 `leaveEnd <= at`:会话结束,`status=ended`,`endedAt=leftAt`,效果 `sessionEnded`。
 2. 已离开但宽限期未结束:什么都不做,询问计时暂停。
 3. 未离开,处理询问:
    - `awaitingAnswerSince` 为空且 `at >= nextCheckInAt`:置 `awaitingAnswerSince=at`,效果 `promptCheckIn`。
@@ -121,13 +123,12 @@ stateDiagram-v2
 
 **answer**:先 settle。没有进行中的目标会话,或 `awaitingAnswerSince` 为空 → `no_prompt`。否则在 `checkIns` 追加 `{ at, answer }`,清除 `awaitingAnswerSince`,然后:
 
-- `done`:`status=completed`,`endedAt=at`,效果 `sessionEnded`
-- `giveUp`:`status=abandoned`,`endedAt=at`,效果 `sessionEnded`
+- `done` 和 `giveUp`:`status=ended`,`endedAt=at`,效果 `sessionEnded`(两种回答记在 `checkIns` 里,会话状态不区分)
 - `notYet`:统计 `checkIns` 末尾连续的 `notYet` 个数 `n`(含本次):
   - `n >= rule.maxNotDoneCount`:效果 `suggestLeave`,并把会话的 `checkInIntervalMin` 缩短为 `max(1, floor(当前间隔 / 2))`
   - 然后 `nextCheckInAt = at + 当前间隔 * 60000`
 
-**finish**:先 settle。没有进行中的目标会话 → `no_goal_session`。否则不追加 `checkIns`(它不是对询问的回答),清除 `awaitingAnswerSince`,`status` 为 `completed`(`done`)或 `abandoned`(`giveUp`),`endedAt=at`,效果 `sessionEnded`。时间控制会话不能主动结束,离开即可。
+**finish**:先 settle。没有进行中的目标会话 → `no_goal_session`。否则不追加 `checkIns`(它不是对询问的回答),清除 `awaitingAnswerSince`,`status=ended`(`done` 和 `giveUp` 相同),`endedAt=at`,效果 `sessionEnded`。时间控制会话不能主动结束,离开即可。
 
 **leave**:先 settle。有进行中会话且 `leftAt` 为空 → 设 `leftAt=at`。否则无变化。
 

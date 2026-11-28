@@ -1,5 +1,6 @@
 package app.focusgate.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -54,10 +55,10 @@ import kotlinx.coroutines.launch
 /** 新建规则时编辑页使用的占位标识 */
 private const val NEW_RULE = "__new__"
 
-private enum class Tab(val label: String, val icon: ImageVector) {
-    RULES("规则", Icons.Default.Lock),
-    STATS("统计", Icons.Default.DateRange),
-    SETTINGS("设置", Icons.Default.Settings),
+private enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
+    RULES(R.string.tab_rules, Icons.Default.Lock),
+    STATS(R.string.tab_stats, Icons.Default.DateRange),
+    SETTINGS(R.string.tab_settings, Icons.Default.Settings),
 }
 
 /**
@@ -87,10 +88,11 @@ fun ConfigApp() {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     val permissions by rememberPermissionStatus()
+    val accessibility = rememberAccessibilityHealth(permissions)
     val now = rememberNow()
     val tab = Tab.entries[tabIndex]
 
-    // 正在编辑的规则被删除(冷静期到点)或不存在时回到列表
+    // 正在编辑的规则被删除或不存在时回到列表
     val editingId = editing
     val editingRule = if (editingId == null || editingId == NEW_RULE) null else current.rules.firstOrNull { it.id == editingId && !it.deleted }
     LaunchedEffect(editingId, editingRule) {
@@ -125,7 +127,7 @@ fun ConfigApp() {
                             selected = i == tabIndex,
                             onClick = { tabIndex = i },
                             icon = { Icon(t.icon, contentDescription = null) },
-                            label = { Text(t.label) },
+                            label = { Text(stringResource(t.label)) },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.primary,
                                 selectedTextColor = MaterialTheme.colorScheme.primary,
@@ -143,7 +145,7 @@ fun ConfigApp() {
                 ExtendedFloatingActionButton(
                     onClick = { editing = NEW_RULE },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                    text = { Text("添加规则") },
+                    text = { Text(stringResource(R.string.rules_add)) },
                     shape = CircleShape,
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -171,14 +173,14 @@ fun ConfigApp() {
             tab == Tab.RULES -> RulesScreen(
                 state = current,
                 now = now,
-                permissions = permissions,
+                accessibility = accessibility,
                 onNew = { editing = NEW_RULE },
                 onEdit = { editing = it.id },
                 notify = notify,
                 modifier = modifier,
             )
             tab == Tab.STATS -> StatsScreen(current, now, modifier)
-            else -> SettingsScreen(current, now, permissions, notify, modifier)
+            else -> SettingsScreen(current, permissions, accessibility, notify, modifier)
         }
     }
 }

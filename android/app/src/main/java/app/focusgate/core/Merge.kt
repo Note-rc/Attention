@@ -9,10 +9,10 @@ fun <T : SyncMeta> pickNewer(a: T, b: T): T {
 }
 
 /**
- * 合并规则。远端更新的规则被当成一次编辑:放宽进入本机冷静期,收紧立即生效。
- * 结果保留远端的 updatedAt 和 deviceId,避免同步时来回覆盖。
+ * 合并规则:按 id 对应,远端更新的整条替换本地,否则保留本地;远端新增的追加在后面。
+ * 结果保留胜出一方的 updatedAt 和 deviceId,避免同步时来回覆盖。
  */
-fun mergeRules(local: List<GuardRule>, remote: List<GuardRule>, now: Long, ctx: RuleEditContext): List<GuardRule> {
+fun mergeRules(local: List<GuardRule>, remote: List<GuardRule>): List<GuardRule> {
     val result = local.toMutableList()
     val indexById = HashMap<String, Int>()
     result.forEachIndexed { i, r -> indexById[r.id] = i }
@@ -21,13 +21,10 @@ fun mergeRules(local: List<GuardRule>, remote: List<GuardRule>, now: Long, ctx: 
         val idx = indexById[r.id]
         if (idx == null) {
             indexById[r.id] = result.size
-            result += r.copy(pendingChange = null)
+            result += r
             continue
         }
-        val l = result[idx]
-        if (pickNewer(l, r) === l) continue
-        val edited = planRuleEdit(l, r.copy(pendingChange = null), now, ctx)
-        result[idx] = edited.copy(updatedAt = r.updatedAt, deviceId = r.deviceId)
+        result[idx] = pickNewer(result[idx], r)
     }
     return result
 }
@@ -51,9 +48,5 @@ fun mergeSessions(local: List<Session>, remote: List<Session>): List<Session> {
     return result
 }
 
-/** 合并全局设置:远端更新时,缩短冷静期进入待生效 */
-fun mergeSettings(local: Settings, remote: Settings, now: Long): Settings {
-    if (pickNewer(local, remote) === local) return local
-    val edited = planSettingsEdit(local, remote.copy(pendingCooldown = null), now, SettingsEditContext(remote.deviceId))
-    return edited.copy(updatedAt = remote.updatedAt, deviceId = remote.deviceId)
-}
+/** 合并全局设置:取较新的一份 */
+fun mergeSettings(local: Settings, remote: Settings): Settings = pickNewer(local, remote)

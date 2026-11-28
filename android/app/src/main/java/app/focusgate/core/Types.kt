@@ -1,7 +1,14 @@
 package app.focusgate.core
 
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.descriptors.PrimitiveKind
+import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.encoding.Decoder
+import kotlinx.serialization.encoding.Encoder
 
 // 数据模型,与 docs/spec/data-model.md 保持一致;字段名和取值与 Chrome 端的 JSON 完全相同。
 
@@ -57,49 +64,6 @@ enum class Strictness {
 }
 
 /**
- * name: 规则名称
- * targets: 受控目标列表
- * enabled: 是否启用
- * mode: 守门模式
- * defaultDurationMin: 时间控制默认时长(分钟)
- * durationOptionsMin: 时间控制可选时长档位(分钟)
- * lockoutMin: 超时后的锁定时长(分钟)
- * checkInIntervalMin: 计划目标询问间隔上限(分钟)
- * graceLeaveSec: 离开目标后会话保留的宽限秒数;离开期间会话暂停,回来接着算,超过才结束
- * maxNotDoneCount: 连续“还没完成”升级提醒的次数
- * strictness: 绕过强度
- * deleted: 软删除标记
- * 所有字段为空表示该字段不在补丁里;对应 TS 里的 Partial<GuardRule>,覆盖 GuardRule 中除同步元数据外所有可被放宽的字段
- */
-@Serializable
-data class RulePatch(
-    val name: String? = null,
-    val targets: List<GuardTarget>? = null,
-    val enabled: Boolean? = null,
-    val mode: RuleMode? = null,
-    val defaultDurationMin: Int? = null,
-    val durationOptionsMin: List<Int>? = null,
-    val lockoutMin: Int? = null,
-    val checkInIntervalMin: Int? = null,
-    val graceLeaveSec: Int? = null,
-    val maxNotDoneCount: Int? = null,
-    val strictness: Strictness? = null,
-    val deleted: Boolean? = null,
-) {
-    fun isEmpty(): Boolean = this == RulePatch()
-}
-
-/**
- * patch: 待生效的字段改动
- * effectiveAt: 生效时间戳
- */
-@Serializable
-data class PendingChange(
-    val patch: RulePatch,
-    val effectiveAt: Long,
-)
-
-/**
  * id: 规则唯一标识
  * name: 规则名称,如“短视频”“资讯”
  * targets: 受控目标列表,同一规则下的多个目标共用同一套设置
@@ -112,7 +76,6 @@ data class PendingChange(
  * graceLeaveSec: 离开目标后会话保留的宽限秒数;离开期间会话暂停,回来接着算,超过才结束
  * maxNotDoneCount: 连续“还没完成”达到多少次后升级提醒
  * strictness: 绕过强度(none 无法绕过 / friction 摩擦解锁 / relaxed 宽松)
- * pendingChange: 待生效的放宽改动(收紧立即生效,放宽需等冷静期到 effectiveAt 才应用)
  */
 @Serializable
 data class GuardRule(
@@ -128,7 +91,6 @@ data class GuardRule(
     val graceLeaveSec: Int = 60,
     val maxNotDoneCount: Int = 3,
     val strictness: Strictness = Strictness.FRICTION,
-    val pendingChange: PendingChange? = null,
     override val deviceId: String,
     override val schemaVersion: Int = SCHEMA_VERSION,
     override val updatedAt: Long,
@@ -149,12 +111,28 @@ enum class FinishAnswer {
     @SerialName("giveUp") GIVE_UP,
 }
 
-@Serializable
-enum class SessionStatus {
-    @SerialName("active") ACTIVE,
-    @SerialName("completed") COMPLETED,
-    @SerialName("expired") EXPIRED,
-    @SerialName("abandoned") ABANDONED,
+/** 会话状态:ACTIVE 进行中,ENDED 用户自己结束,EXPIRED 时间到被拦截 */
+@Serializable(with = SessionStatusSerializer::class)
+enum class SessionStatus { ACTIVE, ENDED, EXPIRED }
+
+/** 写出 active / ended / expired;读取时把旧版本的 completed、abandoned 当作 ended */
+object SessionStatusSerializer : KSerializer<SessionStatus> {
+    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("SessionStatus", PrimitiveKind.STRING)
+
+    override fun serialize(encoder: Encoder, value: SessionStatus) = encoder.encodeString(
+        when (value) {
+            SessionStatus.ACTIVE -> "active"
+            SessionStatus.ENDED -> "ended"
+            SessionStatus.EXPIRED -> "expired"
+        },
+    )
+
+    override fun deserialize(decoder: Decoder): SessionStatus = when (val v = decoder.decodeString()) {
+        "active" -> SessionStatus.ACTIVE
+        "ended", "completed", "abandoned" -> SessionStatus.ENDED
+        "expired" -> SessionStatus.EXPIRED
+        else -> throw SerializationException("未知的会话状态: $v")
+    }
 }
 
 @Serializable
@@ -187,8 +165,10 @@ data class CheckInRecord(
  * leftAt: 用户离开目标的时间戳,在目标内时为空
  * awayMs: 已经回来的离开累计时长(毫秒),统计使用时长时要扣掉;从没离开过为空
  * emergency: 是否为紧急解锁产生的会话
+ * targetValue: 触发本次会话的目标标识(应用包名或网站域名),统计里按它展示;旧数据或没带时为空
+ * targetLabel: 触发目标的展示名(应用名或域名),统计里直接显示它
  * checkIns: 询问记录(时间与回答)
- * status: 会话状态(active / completed / expired / abandoned)
+ * status: 会话状态(active 进行中 / ended 用户自己结束 / expired 时间到被拦截)
  */
 @Serializable
 data class Session(
@@ -205,6 +185,8 @@ data class Session(
     val leftAt: Long? = null,
     val awayMs: Long? = null,
     val emergency: Boolean? = null,
+    val targetValue: String? = null,
+    val targetLabel: String? = null,
     val checkIns: List<CheckInRecord> = emptyList(),
     val status: SessionStatus = SessionStatus.ACTIVE,
     override val deviceId: String,
@@ -230,24 +212,10 @@ data class RuleRuntime(
 )
 
 /**
- * value: 待生效的冷静期(分钟)
- * effectiveAt: 生效时间戳
- */
-@Serializable
-data class PendingCooldown(
-    val value: Int,
-    val effectiveAt: Long,
-)
-
-/**
- * cooldownMin: 放宽规则的冷静期(分钟),默认 10,0 表示不设冷静期
- * pendingCooldown: 待生效的冷静期缩短(缩短冷静期本身也属于放宽)
  * notificationsEnabled: 是否允许系统通知兜底
  */
 @Serializable
 data class Settings(
-    val cooldownMin: Int = DEFAULT_COOLDOWN_MIN,
-    val pendingCooldown: PendingCooldown? = null,
     val notificationsEnabled: Boolean = true,
     override val deviceId: String,
     override val schemaVersion: Int = SCHEMA_VERSION,
@@ -281,6 +249,8 @@ data class OpenEvent(override val at: Long) : FsmEvent
 /**
  * sessionId: 新会话 ID
  * durationMin: 选择的时长(分钟)
+ * targetValue: 触发本次会话的目标标识(应用包名或域名),可不带
+ * targetLabel: 触发目标的展示名,可不带
  */
 @Serializable
 @SerialName("startTime")
@@ -288,12 +258,16 @@ data class StartTimeEvent(
     override val at: Long,
     val sessionId: String,
     val durationMin: Int,
+    val targetValue: String? = null,
+    val targetLabel: String? = null,
 ) : FsmEvent
 
 /**
  * sessionId: 新会话 ID
  * goalText: 本次目标
  * intervalMin: 询问间隔(分钟)
+ * targetValue: 触发本次会话的目标标识(应用包名或域名),可不带
+ * targetLabel: 触发目标的展示名,可不带
  */
 @Serializable
 @SerialName("startGoal")
@@ -302,6 +276,8 @@ data class StartGoalEvent(
     val sessionId: String,
     val goalText: String,
     val intervalMin: Int,
+    val targetValue: String? = null,
+    val targetLabel: String? = null,
 ) : FsmEvent
 
 /** 时间推进,只触发时间相关转移 */
@@ -335,12 +311,18 @@ data class LeaveEvent(override val at: Long) : FsmEvent
 @SerialName("return")
 data class ReturnEvent(override val at: Long) : FsmEvent
 
-/** sessionId: 紧急解锁产生的会话 ID */
+/**
+ * sessionId: 紧急解锁产生的会话 ID
+ * targetValue: 触发本次会话的目标标识(应用包名或域名),可不带
+ * targetLabel: 触发目标的展示名,可不带
+ */
 @Serializable
 @SerialName("emergencyUnlock")
 data class EmergencyUnlockEvent(
     override val at: Long,
     val sessionId: String,
+    val targetValue: String? = null,
+    val targetLabel: String? = null,
 ) : FsmEvent
 
 /** code: 与 Chrome 端一致的错误码,界面按它显示文案 */

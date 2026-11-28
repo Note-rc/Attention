@@ -29,9 +29,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import app.focusgate.Graph
+import app.focusgate.R
+import app.focusgate.Str
 import app.focusgate.core.RuleMode
 import app.focusgate.core.SessionStatus
 import app.focusgate.engine.CmdResult
@@ -47,7 +50,7 @@ private sealed interface GateUi {
 
 /**
  * 守门页:受控应用打开时盖在它上方,让用户选择时间控制或写下计划目标。
- * 开始后关闭自己,下面的目标应用自然回到前台;返回键和“不玩了”都回桌面,
+ * 开始后关闭自己,下面的目标应用自然回到前台;返回键和“返回桌面”按钮都回桌面,
  * 绝不能让用户不经选择就看到目标应用。
  */
 class GateActivity : ComponentActivity() {
@@ -64,8 +67,8 @@ class GateActivity : ComponentActivity() {
             FocusTheme {
                 GateScreen(
                     ui = ui,
-                    onStartTime = { minutes -> start { Graph.engine.startTime(ruleId, minutes) } },
-                    onStartGoal = { goal, interval -> start { Graph.engine.startGoal(ruleId, goal, interval) } },
+                    onStartTime = { minutes -> start { Graph.engine.startTime(ruleId, minutes, packageName0.ifEmpty { null }) } },
+                    onStartGoal = { goal, interval -> start { Graph.engine.startGoal(ruleId, goal, interval, packageName0.ifEmpty { null }) } },
                     onLeave = ::leave,
                 )
             }
@@ -166,45 +169,41 @@ class GateActivity : ComponentActivity() {
             BrandMark(48.dp)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Badge(info.ruleName)
-                Text("要打开「${info.targetLabel}」吗?", style = MaterialTheme.typography.headlineSmall)
+                Text(stringResource(R.string.gate_title, info.targetLabel), style = MaterialTheme.typography.headlineSmall)
                 Text(
-                    "今天已打开 ${info.todayCount} 次,共 ${info.todayMinutes} 分钟",
+                    stringResource(R.string.gate_today, info.todayCount, info.todayMinutes),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            when (ready.ended) {
-                SessionStatus.COMPLETED -> Banner("上一个目标已完成。还要继续的话,重新定一个吧。", Tone.OK)
-                SessionStatus.ABANDONED -> Banner("上一个目标已放弃。", Tone.WARN)
-                else -> Unit
-            }
+            if (ready.ended == SessionStatus.ENDED) Banner(stringResource(R.string.gate_ended))
 
             if (info.mode == RuleMode.ASK) {
-                SegmentedControl(listOf(0, 1), tab, { if (it == 0) "时间控制" else "计划目标" }, { tab = it })
+                SegmentedControl(listOf(0, 1), tab, { Str.get(if (it == 0) R.string.mode_time else R.string.mode_goal) }, { tab = it })
             }
 
             if (tab == 0) {
-                LabeledRow("想用多久?") {
+                LabeledRow(stringResource(R.string.gate_how_long)) {
                     ChipChoice(info.durationOptionsMin, duration, { formatMinutes(it) }, { duration = it })
                 }
-                Text("时间到了会直接拦截,不能延长。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                PrimaryButton("开始 ${formatMinutes(duration)}", { onStartTime(duration) })
+                Text(stringResource(R.string.gate_time_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                PrimaryButton(stringResource(R.string.gate_start_timed, formatMinutes(duration)), { onStartTime(duration) })
             } else {
                 OutlinedTextField(
                     value = goal,
                     onValueChange = { goal = it },
-                    label = { Text("这次打开想做什么?") },
-                    placeholder = { Text("例如:回复同事的消息") },
-                    supportingText = { Text("至少 ${info.goalMinLength} 个字,写具体一点($goalLength)") },
+                    label = { Text(stringResource(R.string.gate_goal_label)) },
+                    placeholder = { Text(stringResource(R.string.gate_goal_placeholder)) },
+                    supportingText = { Text(stringResource(R.string.gate_goal_hint, info.goalMinLength, goalLength)) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,
                     shape = RoundedCornerShape(16.dp),
                     colors = focusFieldColors(),
                 )
-                LabeledRow("多久问我一次?") {
+                LabeledRow(stringResource(R.string.gate_interval_q)) {
                     ChipChoice(info.checkInOptionsMin, interval, { formatMinutes(it) }, { interval = it })
                 }
-                PrimaryButton("开始", { onStartGoal(goal, interval) }, enabled = goalLength >= info.goalMinLength)
+                PrimaryButton(stringResource(R.string.gate_start), { onStartGoal(goal, interval) }, enabled = goalLength >= info.goalMinLength)
             }
 
             error?.let { Banner(it, Tone.DANGER) }
@@ -212,7 +211,7 @@ class GateActivity : ComponentActivity() {
                 onClick = onLeave,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-            ) { Text("不玩了,回桌面") }
+            ) { Text(stringResource(R.string.gate_leave)) }
         }
     }
 

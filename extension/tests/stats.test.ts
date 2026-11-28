@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Session } from '@/core/types'
-import { dailyBuckets, totalsOf, withinDays } from '@/ui/stats'
+import { dailyBuckets, perTargetTotals, targetNameOf, totalsOf, withinDays } from '@/ui/stats'
 
 const MIN = 60_000
 const DAY = 86_400_000
@@ -15,7 +15,7 @@ function session(over: Partial<Session>): Session {
     mode: 'time',
     startedAt: NOW,
     endedAt: NOW + 10 * MIN,
-    status: 'completed',
+    status: 'ended',
     checkIns: [],
     deviceId: 'd',
     schemaVersion: 1,
@@ -26,22 +26,22 @@ function session(over: Partial<Session>): Session {
 }
 
 describe('stats', () => {
-  it('汇总次数、时长、目标完成率、超时与放弃', () => {
+  it('汇总次数、时长和超时被拦截的次数', () => {
     const t = totalsOf(
       [
-        session({ mode: 'goal', status: 'completed' }),
-        session({ mode: 'goal', status: 'abandoned' }),
+        session({ mode: 'goal', status: 'ended' }),
+        session({ mode: 'goal', status: 'ended' }),
         session({ mode: 'time', status: 'expired' }),
-        session({ mode: 'time', status: 'completed' }),
+        session({ mode: 'time', status: 'ended' }),
       ],
       NOW,
     )
-    expect(t).toEqual({ count: 4, minutes: 40, goalTotal: 2, goalDone: 1, expired: 1, abandoned: 1 })
+    expect(t).toEqual({ count: 4, minutes: 40, expired: 1 })
   })
 
-  it('进行中的会话按当前时间计时,不计入完成率', () => {
+  it('进行中的会话按当前时间计时,不计入超时', () => {
     const t = totalsOf([session({ mode: 'goal', status: 'active', endedAt: undefined, startedAt: NOW - 5 * MIN })], NOW)
-    expect(t).toMatchObject({ count: 1, minutes: 5, goalTotal: 0, goalDone: 0 })
+    expect(t).toMatchObject({ count: 1, minutes: 5, expired: 0 })
   })
 
   it('使用时长不含离开的时间', () => {
@@ -88,5 +88,34 @@ describe('stats', () => {
     const list = [session({ id: 'a', startedAt: NOW }), session({ id: 'b', startedAt: NOW - DAY }), session({ id: 'c', startedAt: NOW - 2 * DAY })]
     expect(withinDays(list, NOW, TZ, 1).map((s) => s.id)).toEqual(['a'])
     expect(withinDays(list, NOW, TZ, 2).map((s) => s.id)).toEqual(['a', 'b'])
+  })
+})
+
+describe('按网站统计', () => {
+  it('targetNameOf 优先用展示名,其次用域名,都没有为空', () => {
+    expect(targetNameOf(session({ targetValue: 'bilibili.com', targetLabel: 'bilibili.com/video' }))).toBe('bilibili.com/video')
+    expect(targetNameOf(session({ targetValue: 'zhihu.com' }))).toBe('zhihu.com')
+    expect(targetNameOf(session({}))).toBeUndefined()
+  })
+
+  it('按网站分组汇总,用时多的在前', () => {
+    const rows = perTargetTotals(
+      [
+        session({ targetValue: 'zhihu.com', targetLabel: 'zhihu.com' }),
+        session({ targetValue: 'bilibili.com', targetLabel: 'bilibili.com', endedAt: NOW + 30 * MIN }),
+        session({ targetValue: 'bilibili.com', targetLabel: 'bilibili.com', endedAt: NOW + 20 * MIN }),
+      ],
+      NOW,
+    )
+    expect(rows.map((r) => [r.key, r.name, r.count, r.minutes])).toEqual([
+      ['bilibili.com', 'bilibili.com', 2, 50],
+      ['zhihu.com', 'zhihu.com', 1, 10],
+    ])
+  })
+
+  it('没有记录网站的旧会话单独成组', () => {
+    const rows = perTargetTotals([session({ targetValue: 'zhihu.com' }), session({})], NOW)
+    expect(rows).toHaveLength(2)
+    expect(rows.find((r) => r.key === '')).toMatchObject({ name: undefined, count: 1 })
   })
 })
