@@ -81,9 +81,12 @@ export class Engine {
     return this.run((w) => structuredClone(w.state))
   }
 
-  /** 启动或唤醒时调用:结算到期事件并对账拦截规则、唤醒 */
+  /** 启动或唤醒时调用:结算到期事件,对账拦截规则与唤醒,并拦截当前停留在受控页面且不再放行的标签页 */
   init(): Promise<void> {
-    return this.run(() => undefined)
+    return this.run(async (w) => {
+      const locked = (await this.deps.platform.isScreenLocked?.()) === true
+      if (!locked) this.guardOpenTabs(w, await this.deps.platform.listTabs())
+    })
   }
 
   /** 定时唤醒:run 的前置结算已经处理了所有到期事件 */
@@ -134,13 +137,19 @@ export class Engine {
     })
   }
 
-  /** 内容脚本询问:这个地址当前是否处于会话中,以及浮层该显示什么 */
-  pageState(url: string): Promise<PageState | null> {
+  /** 内容脚本询问:这个地址当前是否处于会话中,以及浮层该显示什么;若会话已失效且知道标签页 ID,顺带兜底拦截 */
+  pageState(url: string, tabId?: number): Promise<PageState | null> {
     return this.run((w) => {
       const rule = resolveRuleForUrl(w.state.rules, url)
       const rt = rule ? w.state.runtime[rule.id] : undefined
+      const locked = rt?.lockedUntil !== undefined && rt.lockedUntil > w.now
       const s = rt?.session
-      if (!rule || !rt || !s || s.status !== 'active') return null
+      if (!rule || locked || !s || s.status !== 'active') {
+        if (rule && tabId !== undefined) {
+          this.queueGuardTab(w, tabId, url, rule.id, locked ? 'blocked' : 'gate')
+        }
+        return null
+      }
       let streak = 0
       for (let i = s.checkIns.length - 1; i >= 0 && s.checkIns[i].answer === 'notYet'; i--) streak++
       return {
@@ -209,19 +218,23 @@ export class Engine {
   }
 
   /**
-   * 标签页、窗口焦点或发声状态变化:同步“离开 / 返回”事件,并给命中会话且正显示的标签页注入浮层。
-   * 只有“在使用”的标签页(见 isTabInUse)才算该规则在场;后台标签页不会让时间继续流逝。
+   * 标签页、窗口焦点、发声或锁屏状态变化:同步“离开 / 返回”事件,给命中会话且正显示的标签页注入浮层,
+   * 并拦截当前仍停留在受控页面但已无有效会话(或已锁定)的标签页。
+   * 只有未锁屏且“在使用”的标签页(见 isTabInUse)才算该规则在场;锁屏或后台标签页不会让时间继续流逝。
    */
   tabsChanged(): Promise<void> {
     return this.run(async (w) => {
-      const tabs = await this.deps.platform.listTabs()
+      const [tabs, screenLocked] = await Promise.all([
+        this.deps.platform.listTabs(),
+        this.deps.platform.isScreenLocked?.() ?? Promise.resolve(false),
+      ])
       // 离开 / 返回会冻结或顺延倒计时,浮层要立刻重读状态,否则角标会停在旧值直到下一次定时同步
       const transitioned: GuardRule[] = []
       for (const rule of w.state.rules) {
         const rt = w.state.runtime[rule.id]
         const s = rt?.session
         if (!isActiveRule(rule) || !s || s.status !== 'active') continue
-        const present = tabs.some((t) => isTabInUse(t) && this.tabBelongsTo(w, t, rule))
+        const present = !screenLocked && tabs.some((t) => isTabInUse(t) && this.tabBelongsTo(w, t, rule))
         if (!present && s.leftAt === undefined) {
           this.stepRule(w, rule, { type: 'leave', at: w.now })
           transitioned.push(rule)
@@ -230,11 +243,14 @@ export class Engine {
           transitioned.push(rule)
         }
       }
-      const inject = tabs.filter((t) => {
-        if (!isTabVisible(t)) return false
-        const rule = t.url ? resolveRuleForUrl(w.state.rules, t.url) : null
-        return rule && w.state.runtime[rule.id]?.session?.status === 'active'
-      })
+      if (!screenLocked) this.guardOpenTabs(w, tabs)
+      const inject = screenLocked
+        ? []
+        : tabs.filter((t) => {
+            if (!isTabVisible(t)) return false
+            const rule = t.url ? resolveRuleForUrl(w.state.rules, t.url) : null
+            return rule && w.state.runtime[rule.id]?.session?.status === 'active'
+          })
       w.after.push(async () => {
         for (const t of inject) await this.deps.platform.injectOverlay(t.id)
         for (const rule of transitioned) {
@@ -258,14 +274,7 @@ export class Engine {
       const rt = w.state.runtime[rule.id]
       const locked = rt?.lockedUntil !== undefined && rt.lockedUntil > w.now
       if (!locked && rt?.session?.status === 'active') return
-      const page: PageName = locked ? 'blocked' : 'gate'
-      w.after.push(async () => {
-        // 排队期间标签页可能已经换了地址(比如重定向规则已经生效),那就不用再处理
-        const tab = (await this.deps.platform.listTabs()).find((t) => t.id === tabId)
-        if (tab?.url !== url) return
-        const base = this.deps.platform.extensionUrl(`${page}.html`)
-        await this.deps.platform.navigateTab(tabId, buildPageUrl(base, rule.id, url))
-      })
+      this.queueGuardTab(w, tabId, url, rule.id, locked ? 'blocked' : 'gate')
     })
   }
 
@@ -478,10 +487,13 @@ export class Engine {
           w.state.sessions.push(e.session)
           w.dirty = true
           w.after.push(() => this.deps.platform.clearNotify(`checkin:${rule.id}`))
-          // 用户在页面里主动结束(回答完成/放弃、主动结束)时,把标签页带回守门页
+          // 用户在页面里主动结束(回答完成/放弃、主动结束)时,把标签页带回守门页;
+          // 离开超过宽限期(如锁屏后)自动结束时也要把仍停留在受控页面的标签页带回守门页
           if (event.type === 'answer' || event.type === 'finish') {
             const status = e.session.status
             w.after.push(() => this.redirectTabs(w, rule, 'gate', { ended: status }))
+          } else if (e.session.status === 'ended') {
+            w.after.push(() => this.redirectTabs(w, rule, 'gate'))
           }
           break
         }
@@ -498,6 +510,45 @@ export class Engine {
   }
 
   // ---------------------------------------------------------------- 内部:副作用
+
+  private queueGuardTab(w: Work, tabId: number, url: string, ruleId: string, page: PageName): void {
+    w.after.push(async () => {
+      // 排队期间标签页可能已经换了地址(比如重定向规则或 redirectTabs 已经生效),那就不用再处理
+      const tab = (await this.deps.platform.listTabs()).find((t) => t.id === tabId)
+      if (tab?.url !== url) return
+      const base = this.deps.platform.extensionUrl(`${page}.html`)
+      await this.deps.platform.navigateTab(tabId, buildPageUrl(base, ruleId, url))
+    })
+  }
+
+  /**
+   * 兜底拦截已打开但不再放行的标签页(如锁屏唤醒、宽限期结束或 Service Worker 重启后):
+   * DNR 规则只拦截新导航,不会影响已经加载好的标签页。
+   * 只处理各窗口的当前标签页或正在发声的标签页,避免无谓刷新后台静默标签页;
+   * 切到后台标签页时会触发 tabsChanged,届时再拦截。
+   */
+  private guardOpenTabs(w: Work, tabs: TabInfo[]): void {
+    const targets: Array<{ tabId: number; url: string; ruleId: string; page: PageName }> = []
+    for (const tab of tabs) {
+      if (!tab.url || (!tab.active && tab.audible !== true)) continue
+      const rule = resolveRuleForUrl(w.state.rules, tab.url)
+      if (!rule) continue
+      const rt = w.state.runtime[rule.id]
+      const locked = rt?.lockedUntil !== undefined && rt.lockedUntil > w.now
+      if (!locked && rt?.session?.status === 'active') continue
+      targets.push({ tabId: tab.id, url: tab.url, ruleId: rule.id, page: locked ? 'blocked' : 'gate' })
+    }
+    if (targets.length === 0) return
+    w.after.push(async () => {
+      const current = await this.deps.platform.listTabs()
+      for (const item of targets) {
+        const tab = current.find((t) => t.id === item.tabId)
+        if (tab?.url !== item.url) continue
+        const base = this.deps.platform.extensionUrl(`${item.page}.html`)
+        await this.deps.platform.navigateTab(item.tabId, buildPageUrl(base, item.ruleId, item.url))
+      }
+    })
+  }
 
   private tabBelongsTo(w: Work, tab: TabInfo, rule: GuardRule): boolean {
     if (!tab.url) return false
@@ -557,8 +608,14 @@ export class Engine {
   private gateInfo(w: Work, rule: GuardRule): GateInfo {
     const tz = this.deps.tzOffsetMin()
     const today = localDayKey(w.now, tz)
-    const todays = w.state.sessions.filter((s) => s.ruleId === rule.id && localDayKey(s.startedAt, tz) === today)
-    const minutes = todays.reduce((sum, s) => sum + usedMs(s, w.now), 0) / 60000
+    // 全部规则今天的会话:已结束的加上各规则进行中的
+    const active = Object.values(w.state.runtime)
+      .map((r) => r.session)
+      .filter((s): s is Session => !!s && s.status === 'active')
+    const allToday = [...w.state.sessions, ...active].filter((s) => localDayKey(s.startedAt, tz) === today)
+    const todays = allToday.filter((s) => s.ruleId === rule.id)
+    const sumMinutes = (list: Session[]) => list.reduce((sum, s) => sum + usedMs(s, w.now), 0) / 60000
+    const minutes = sumMinutes(todays)
     const first = rule.targets.find((t) => t.kind === 'web')
     return {
       ruleName: rule.name,
@@ -571,6 +628,8 @@ export class Engine {
       host: first?.label ?? first?.value ?? rule.name,
       todayCount: todays.length,
       todayMinutes: Math.round(minutes),
+      todayTotalCount: allToday.length,
+      todayTotalMinutes: Math.round(sumMinutes(allToday)),
     }
   }
 

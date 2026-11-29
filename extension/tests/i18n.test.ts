@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { en } from '@/i18n/locales/en'
 import { zh } from '@/i18n/locales/zh'
@@ -62,6 +63,31 @@ describe('词典', () => {
     expect(all).not.toContain('回桌面')
     expect(all).not.toContain('这会儿先不看了')
   })
+
+  it('核心表达:注意力是稀缺资源,要珍惜使用', () => {
+    expect(zh['app.tagline']).toBe('注意力是稀缺资源,要珍惜使用。')
+    expect(en['app.tagline']).toBe('Attention is scarce. Spend it on purpose.')
+    expect(zh['gate.motto']).toBe(zh['app.tagline'])
+    expect(en['gate.motto']).toBe(en['app.tagline'])
+    expect(zh['app.description']).toContain(zh['app.tagline'])
+  })
+
+  it('不再用“守门 / 紧急解锁 / 放弃”这类执法感的说法', () => {
+    const zhAll = Object.values(zh).join('\n')
+    for (const word of ['守门', '紧急解锁', '放弃', '锁定', '绕过']) expect(zhAll, `zh 含有 ${word}`).not.toContain(word)
+    const enAll = Object.values(en).join('\n')
+    for (const word of [/guard/i, /emergency/i, /give up/i, /lockout/i, /bypass/i]) {
+      expect(enAll, `en 含有 ${word}`).not.toMatch(word)
+    }
+  })
+
+  it('扩展简介不超过商店限制的 132 个字符', () => {
+    for (const dir of ['zh_CN', 'en']) {
+      const file = new URL(`../public/_locales/${dir}/messages.json`, import.meta.url)
+      const messages = JSON.parse(readFileSync(file, 'utf8')) as { extDescription: { message: string } }
+      expect(messages.extDescription.message.length, dir).toBeLessThanOrEqual(132)
+    }
+  })
 })
 
 describe('t()', () => {
@@ -74,7 +100,7 @@ describe('t()', () => {
   it('跟随当前语言', () => {
     setLocale('en')
     expect(t('fmt.minutes', { n: 5 })).toBe('5 min')
-    expect(t('gate.leave')).toBe('Close this tab')
+    expect(t('gate.leave')).toBe('Not now')
   })
 
   it('hasKey 区分有无文案', () => {
@@ -87,13 +113,13 @@ describe('界面辅助函数跟随语言', () => {
   it('时长、状态、模式', () => {
     expect(formatMinutes(90)).toBe('1 小时 30 分钟')
     expect(statusLabel('expired')).toBe('时间到')
-    expect(modeLabel('goal')).toBe('计划目标')
-    expect(strictnessLabel('friction')).toBe('摩擦解锁')
+    expect(modeLabel('goal')).toBe('带着目标')
+    expect(strictnessLabel('friction')).toBe('冷静后可用')
     setLocale('en')
     expect(formatMinutes(90)).toBe('1 h 30 min')
     expect(formatSeconds(30)).toBe('30 s')
     expect(statusLabel('expired')).toBe("Time's up")
-    expect(modeLabel('goal')).toBe('Goal')
+    expect(modeLabel('goal')).toBe('Bring a goal')
   })
 
   it('错误提示:有文案用文案,没有则带上代码', () => {

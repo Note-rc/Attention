@@ -43,6 +43,8 @@ export default defineBackground(() => {
   browser.tabs.onReplaced.addListener(() => safe(engine.tabsChanged()))
   browser.tabs.onActivated.addListener(() => safe(engine.tabsChanged()))
   browser.windows.onFocusChanged.addListener(() => safe(engine.tabsChanged()))
+  // 系统锁屏 / 唤醒:锁屏期间暂停计时(等同离开);唤醒后重新结算并拦截仍停留在受控页面的标签页
+  browser.idle.onStateChanged.addListener(() => safe(engine.tabsChanged()))
 
   // 通知按钮:0 = 完成了,1 = 还没;点击通知正文则聚焦回对应标签页并刷新浮层
   browser.notifications.onButtonClicked.addListener((id, index) => {
@@ -58,8 +60,8 @@ export default defineBackground(() => {
   })
 
   // 页面、内容脚本发来的命令
-  browser.runtime.onMessage.addListener((message: Message, _sender, sendResponse) => {
-    handleMessage(engine, message).then(sendResponse, (err) => {
+  browser.runtime.onMessage.addListener((message: Message, sender, sendResponse) => {
+    handleMessage(engine, message, sender.tab?.id).then(sendResponse, (err) => {
       console.error('[Attention]', message.type, err)
       sendResponse({ ok: false, error: 'internal', detail: String(err) })
     })

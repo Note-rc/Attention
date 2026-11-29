@@ -17,7 +17,7 @@ export default defineConfig({
     default_locale: 'en',
     name: '__MSG_extName__',
     description: '__MSG_extDescription__',
-    permissions: ['storage', 'alarms', 'declarativeNetRequestWithHostAccess', 'notifications', 'scripting', 'activeTab'],
+    permissions: ['storage', 'alarms', 'declarativeNetRequestWithHostAccess', 'notifications', 'scripting', 'activeTab', 'idle'],
     ...(hostPermissions ? { host_permissions: hostPermissions } : { optional_host_permissions: ['<all_urls>'] }),
     web_accessible_resources: [
       {

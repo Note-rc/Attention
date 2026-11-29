@@ -29,8 +29,10 @@ export type Message =
  * defaultCheckInMin: 默认选中的询问间隔
  * goalMinLength: 目标文本最小长度
  * host: 展示用的网站名称
- * todayCount: 今天已开始的会话数
- * todayMinutes: 今天已使用的分钟数
+ * todayCount: 今天已开始的会话数(仅本规则)
+ * todayMinutes: 今天已使用的分钟数(仅本规则)
+ * todayTotalCount: 今天已开始的会话数(全部规则合计,含进行中的),停一下页用它提醒“今天已经投入了多少”
+ * todayTotalMinutes: 今天已使用的分钟数(全部规则合计,含进行中的)
  */
 export interface GateInfo {
   ruleName: string
@@ -43,6 +45,8 @@ export interface GateInfo {
   host: string
   todayCount: number
   todayMinutes: number
+  todayTotalCount: number
+  todayTotalMinutes: number
 }
 
 /**

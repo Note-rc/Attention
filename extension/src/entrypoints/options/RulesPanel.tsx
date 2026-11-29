@@ -95,7 +95,7 @@ export default function RulesPanel({ state, onEdit, onNew, notify }: Props) {
                 <span className="rule-title">{rule.name}</span>
                 <span className="badge badge-primary">{modeLabel(rule.mode)}</span>
                 {live && <span className="badge badge-ok">{t('rules.live')}</span>}
-                {lockedUntil !== undefined && <span className="badge badge-danger">{t('rules.lockedBadge', { t: formatCountdown(lockedUntil - now) })}</span>}
+                {lockedUntil !== undefined && <span className="badge badge-warn">{t('rules.lockedBadge', { t: formatCountdown(lockedUntil - now) })}</span>}
                 {!rule.enabled && <span className="badge">{t('rules.disabledBadge')}</span>}
               </div>
               <label className="switch" title={t(rule.enabled ? 'rules.toggleDisable' : 'rules.toggleEnable')}>

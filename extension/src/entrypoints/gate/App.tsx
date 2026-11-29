@@ -47,7 +47,8 @@ export default function App() {
         return location.replace(buildPageUrl(blocked, ruleId, params.url))
       }
       setInfo(res.info)
-      setMode(res.info.mode === 'goal' ? 'goal' : 'time')
+      // 每次再选的规则里默认选“带着目标”:先想清楚要做什么,再决定花多久;限定时长是次选
+      setMode(res.info.mode === 'time' ? 'time' : 'goal')
       setDuration(res.info.defaultDurationMin)
       setIntervalMin(res.info.defaultCheckInMin)
     })
@@ -101,12 +102,13 @@ export default function App() {
     <div className="page">
       <div className="card stack">
         <Logo size={44} />
+        <p className="small muted">{t('gate.motto')}</p>
         <div className="stack-sm">
           <div className="row-between">
             <span className="badge badge-primary">{info.ruleName}</span>
-            {info.todayCount > 0 && (
+            {info.todayTotalCount > 0 && (
               <span className="small muted">
-                {t('gate.todayStat', { count: info.todayCount, time: formatMinutes(info.todayMinutes) })}
+                {t('gate.todayStat', { count: info.todayTotalCount, time: formatMinutes(info.todayTotalMinutes) })}
               </span>
             )}
           </div>
@@ -120,11 +122,11 @@ export default function App() {
 
         {info.mode === 'ask' && (
           <div className="seg" role="tablist">
-            <button type="button" aria-pressed={mode === 'time'} onClick={() => setMode('time')}>
-              {t('mode.time')}
-            </button>
             <button type="button" aria-pressed={mode === 'goal'} onClick={() => setMode('goal')}>
               {t('mode.goal')}
+            </button>
+            <button type="button" aria-pressed={mode === 'time'} onClick={() => setMode('time')}>
+              {t('mode.time')}
             </button>
           </div>
         )}
@@ -149,7 +151,6 @@ export default function App() {
                 autoFocus
                 value={goal}
                 maxLength={140}
-                placeholder={t('gate.goalPlaceholder')}
                 onChange={(e) => setGoal(e.target.value)}
               />
               <span className="hint">{t('gate.goalHint', { min: info.goalMinLength, len: goalLength(goal) })}</span>

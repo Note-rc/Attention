@@ -20,6 +20,7 @@ class FakePlatform implements Platform {
   notifications: NotifySpec[] = []
   clearedNotifications: string[] = []
   focusedTabs: number[] = []
+  screenLocked = false
 
   async setRedirectRules(rules: DnrRuleSpec[]) {
     this.dnr = rules
@@ -50,6 +51,9 @@ class FakePlatform implements Platform {
   }
   async focusTab(tabId: number) {
     this.focusedTabs.push(tabId)
+  }
+  async isScreenLocked() {
+    return this.screenLocked
   }
   extensionUrl(path: string) {
     return EXT + path
@@ -760,6 +764,23 @@ describe('engine', () => {
       const g = await env.engine.gateOpen('r1')
       expect(g).toMatchObject({ decision: 'gate', info: { todayCount: 1, todayMinutes: 5 } })
     })
+
+    it('守门页同时给出全部规则合计的今日投入,含别的规则进行中的会话', async () => {
+      await addRule()
+      await addRule({ id: 'r2', name: '另一个', targets: [{ kind: 'web', value: 'bilibili.com', addedAt: 0 }] })
+      await env.engine.startTime('r1', 5)
+      env.clock.t += 5 * MIN
+      await env.engine.tick()
+      env.clock.t += 30 * MIN
+      await env.engine.tick()
+      await env.engine.startTime('r2', 5)
+      env.clock.t += 3 * MIN
+      const g = await env.engine.gateOpen('r1')
+      expect(g).toMatchObject({
+        decision: 'gate',
+        info: { todayCount: 1, todayMinutes: 5, todayTotalCount: 2, todayTotalMinutes: 8 },
+      })
+    })
   })
 
   describe('导入导出', () => {
@@ -873,6 +894,89 @@ describe('engine', () => {
       expect('pendingChange' in snap.rules[0]).toBe(false)
       expect('cooldownMin' in snap.settings).toBe(false)
       expect('pendingCooldown' in snap.settings).toBe(false)
+    })
+  })
+
+  describe('锁屏与唤醒', () => {
+    const URL_YT = 'https://www.youtube.com/watch?v=abc&t=1'
+
+    it('锁屏期间暂停计时(即使窗口仍有焦点),宽限期内唤醒后顺延继续', async () => {
+      await addRule({ graceLeaveSec: 1800 })
+      ytTab(1)
+      await env.engine.startTime('r1', 10)
+      const deadline = (await env.engine.snapshot()).runtime.r1.session?.deadlineAt as number
+
+      env.platform.screenLocked = true
+      await env.engine.tabsChanged()
+      expect((await env.engine.snapshot()).runtime.r1.session?.leftAt).toBe(env.clock.t)
+
+      env.clock.t += 20 * MIN
+      await env.engine.tick()
+      expect(env.platform.navigations).toEqual([])
+      expect((await env.engine.snapshot()).runtime.r1.session?.status).toBe('active')
+
+      env.platform.screenLocked = false
+      await env.engine.tabsChanged()
+      const session = (await env.engine.snapshot()).runtime.r1.session
+      expect(session?.leftAt).toBeUndefined()
+      expect(session?.deadlineAt).toBe(deadline + 20 * MIN)
+      expect(env.platform.navigations).toEqual([])
+    })
+
+    it('锁屏超过宽限期会话结束,已打开的受控标签页被带回守门页', async () => {
+      await addRule({ graceLeaveSec: 60 })
+      ytTab(1)
+      await env.engine.startTime('r1', 15)
+
+      env.platform.screenLocked = true
+      await env.engine.tabsChanged()
+      env.clock.t += 61_000
+      await env.engine.tick()
+
+      expect((await env.engine.snapshot()).runtime.r1).toBeUndefined()
+      expect(env.platform.navigations).toEqual([{ tabId: 1, url: `${EXT}gate.html?rule=r1&url=${URL_YT}` }])
+    })
+
+    it('唤醒时仍停留在无会话或已锁定的受控标签页,会被立即拦截且不重复跳转', async () => {
+      await addRule({ graceLeaveSec: 60 })
+      ytTab(1)
+      await env.engine.startTime('r1', 15)
+
+      // 锁屏后直接睡眠,未触发 tick 就唤醒
+      env.platform.screenLocked = true
+      await env.engine.tabsChanged()
+      env.clock.t += 61_000
+      env.platform.screenLocked = false
+      await env.engine.tabsChanged()
+
+      expect(env.platform.navigations).toEqual([{ tabId: 1, url: `${EXT}gate.html?rule=r1&url=${URL_YT}` }])
+
+      // 锁定期内唤醒时停留在受控标签页应跳去拦截页
+      env.platform.navigations = []
+      env.platform.tabs = [{ id: 2, url: URL_YT, active: true, windowFocused: true }]
+      await env.engine.startTime('r1', 5)
+      env.clock.t += 5 * MIN
+      await env.engine.tick()
+      env.platform.navigations = []
+      env.platform.tabs = [{ id: 2, url: URL_YT, active: true, windowFocused: true }]
+      await env.engine.tabsChanged()
+      expect(env.platform.navigations).toEqual([{ tabId: 2, url: `${EXT}blocked.html?rule=r1&url=${URL_YT}` }])
+    })
+
+    it('Service Worker 唤醒重启 init() 时,拦截当前仍停留在受控页面的标签页', async () => {
+      await addRule()
+      ytTab(1)
+      const restarted = env.makeEngine()
+      await restarted.init()
+      expect(env.platform.navigations).toEqual([{ tabId: 1, url: `${EXT}gate.html?rule=r1&url=${URL_YT}` }])
+    })
+
+    it('内容脚本查询 page:getState 时若会话已失效,顺带将该标签页送回守门页', async () => {
+      await addRule()
+      ytTab(5)
+      const res = await handleMessage(env.engine, { type: 'page:getState', url: URL_YT }, 5)
+      expect(res).toBeNull()
+      expect(env.platform.navigations).toEqual([{ tabId: 5, url: `${EXT}gate.html?rule=r1&url=${URL_YT}` }])
     })
   })
 

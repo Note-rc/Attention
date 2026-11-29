@@ -46,6 +46,22 @@ export default function StatsPanel({ state }: { state: AppState }) {
 
   const recent = [...inRange].sort((a, b) => b.startedAt - a.startedAt).slice(0, 30)
 
+  // 一句话回顾:这段时间的注意力给了谁、最多给了哪个网站(没记录网站的旧会话不参与“最多”)
+  const minutesText = (m: number) => (m === 0 ? t('fmt.underMinute') : formatMinutes(m))
+  const rangeLabel = t(RANGES.find((r) => r.days === days)?.key ?? 'stats.range.7')
+  const topSite = perTargetTotals(inRange, now).find((x) => x.key !== '')
+  const summary =
+    totals.count === 0
+      ? ''
+      : topSite
+        ? t('stats.summary', {
+            range: rangeLabel,
+            time: minutesText(totals.minutes),
+            site: topSite.name ?? topSite.key,
+            t: minutesText(topSite.minutes),
+          })
+        : t('stats.summaryNoSite', { range: rangeLabel, time: minutesText(totals.minutes) })
+
   return (
     <div className="stack">
       <div className="seg" style={{ maxWidth: 320 }}>
@@ -55,6 +71,8 @@ export default function StatsPanel({ state }: { state: AppState }) {
           </button>
         ))}
       </div>
+
+      {summary && <p className="muted">{summary}</p>}
 
       <div className="metrics">
         <div className="metric">

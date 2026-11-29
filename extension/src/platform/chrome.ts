@@ -82,5 +82,10 @@ export const chromePlatform: Platform = {
     }
   },
 
+  async isScreenLocked(): Promise<boolean> {
+    const state = await browser.idle.queryState(60).catch(() => 'active')
+    return state === 'locked'
+  },
+
   extensionUrl,
 }

@@ -116,19 +116,19 @@ await step('访问受控网站被重定向到守门页,原始地址(含查询串
   assert.equal(originalUrl(url), A('/hello?x=1&y=2'))
   await page.waitForSelector('.chip')
   const text = await textOf(page)
-  assert.match(text, /先停一下/)
+  assert.match(text, /注意力花在哪/)
   assert.match(text, /测试站 A/)
   assert.match(text, /15 分钟/)
   await shot(page, '2-gate-ask')
 })
 
 await step('“每次询问”模式可以切换到计划目标并校验目标长度', async () => {
-  await page.click('.seg ::-p-text(计划目标)')
+  await page.click('.seg ::-p-text(带着目标)')
   await page.waitForSelector('textarea')
   assert.equal(await page.$eval('.btn-primary', (b) => b.disabled), true)
   await page.type('textarea', '看')
   assert.equal(await page.$eval('.btn-primary', (b) => b.disabled), true)
-  await page.click('.seg ::-p-text(时间控制)')
+  await page.click('.seg ::-p-text(限定时长)')
 })
 
 await step('选 5 分钟开始,放行并回到原地址', async () => {
@@ -166,7 +166,7 @@ await step('弹窗里显示进行中的会话', async () => {
   await popup.waitForSelector('.item')
   const text = await textOf(popup)
   assert.match(text, /测试站 A/)
-  assert.match(text, /时间控制/)
+  assert.match(text, /限定时长/)
   await shot(popup, '4-popup')
   await popup.close()
   await page.bringToFront()
@@ -179,8 +179,8 @@ await step('到期:闹钟唤醒后标签页被带到拦截页,规则切换为锁
   await waitFor(() => page.url().startsWith(ext('blocked.html')), { timeout: 20000, label: '被带到拦截页' })
   assert.equal(originalUrl(page.url()), A('/again'))
   await page.waitForSelector('.big-time')
-  assert.match(await textOf(page), /现在先休息一下/)
-  assert.match(await textOf(page), /关闭此页/)
+  assert.match(await textOf(page), /歇一歇/)
+  assert.match(await textOf(page), /回到正事/)
   await shot(page, '5-blocked')
   const dnr = await sw.dnr()
   assert.match(dnr.find((r) => r.condition.requestDomains[0] === 'focus-a.localhost').action.redirect.regexSubstitution, /blocked\.html/)
@@ -192,7 +192,7 @@ await step('锁定期内再次访问仍被拦截', async () => {
 })
 
 await step('紧急解锁(宽松):点一下就放行 5 分钟,次数被记录', async () => {
-  await page.click('::-p-text(我有急事)')
+  await page.click('::-p-text(确实有急事)')
   await waitFor(() => page.url() === A('/other'), { label: '解锁后回到原地址' })
   const rt = (await sw.get('runtime'))[ruleA]
   assert.equal(rt.emergencyUsed, 1)
@@ -329,7 +329,7 @@ await step('在弹窗里点“已完成”结束会话,页面回到守门页并�
   await waitFor(() => page.url().startsWith(ext('gate.html')), { label: '回到守门页' })
   assert.match(page.url(), /ended=ended/)
   await page.waitForSelector('.banner')
-  assert.match(await textOf(page), /上一个目标已结束/)
+  assert.match(await textOf(page), /上一个目标结束了/)
   const history = await sw.get('sessions')
   assert.equal(history.find((s) => s.ruleId === 'rule-b').status, 'ended')
 })
@@ -340,7 +340,7 @@ await step('统计页汇总了刚才的会话', async () => {
   await page.click('[role="tab"] ::-p-text(统计)')
   await page.waitForSelector('.metrics')
   const text = await textOf(page)
-  assert.match(text, /打开次数/)
+  assert.match(text, /进入次数/)
   assert.doesNotMatch(text, /完成率/)
   assert.match(text, /测试站 A/)
   assert.match(text, /写完 e2e 测试脚本/)
@@ -389,7 +389,7 @@ await step('弹窗里当前网站未受控时,可以选择新建规则或加入�
 
   // 点“加入守门”会新开设置页并打开所选规则的编辑器
   const opened = browser.waitForTarget((t) => t.url().includes('options.html') && t.url().includes('add=focus-d.localhost'))
-  await popup.click('::-p-text(加入守门)')
+  await popup.click('::-p-text(留意这个网站)')
   const target = await opened
   const options = await target.asPage()
   await options.waitForSelector('.modal')
@@ -456,8 +456,8 @@ await step('在设置页切换到 English,整个界面随之变成英文并记�
   assert.ok(page.url().startsWith(ext('gate.html')), page.url())
   await page.waitForSelector('textarea')
   const gate = await textOf(page)
-  assert.match(gate, /Pause for a moment/)
-  assert.match(gate, /Close this tab/)
+  assert.match(gate, /Where should your attention go/)
+  assert.match(gate, /Not now/)
   // 规则名是用户自己起的,不算界面文案
   assert.doesNotMatch(gate.replace('目标站 B', ''), /[一-龥]/)
   await shot(page, '14-gate-en')

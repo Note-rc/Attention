@@ -1,6 +1,6 @@
 {
   "name": "control-extension",
-  "description": "注意力 Attention:Chrome 插件,打开指定网站时选择时间控制或计划目标,支持中英双语",
+  "description": "注意力 Attention:注意力是稀缺资源,要珍惜使用。Chrome 插件,打开容易走神的网站前先定时长或写下目标,支持中英双语",
   "private": true,
   "version": "0.1.0",
   "type": "module",

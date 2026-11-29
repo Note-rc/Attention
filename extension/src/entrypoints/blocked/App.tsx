@@ -8,7 +8,7 @@ import { formatClock, formatCountdown, shortUrl, statusLabel } from '@/ui/format
 import { useNow } from '@/ui/hooks'
 import Logo from '@/ui/Logo'
 
-/** 摩擦解锁:点击后必须等这么多秒才能确认 */
+/** 冷静后可用(摩擦解锁):点击后必须等这么多秒才能确认 */
 const FRICTION_SECONDS = 10
 
 export default function App() {
@@ -79,7 +79,7 @@ export default function App() {
       <div className="card stack">
         <Logo size={44} />
         <div className="stack-sm">
-          <span className="badge badge-danger">{info.ruleName}</span>
+          <span className="badge badge-primary">{info.ruleName}</span>
           <h1>{locked ? t('blocked.titleLocked') : t('blocked.titleExpired')}</h1>
           {target && <p className="muted">{t('blocked.blockedUrl', { url: shortUrl(target) })}</p>}
         </div>
@@ -92,6 +92,8 @@ export default function App() {
         ) : (
           <div className="banner banner-ok">{t('blocked.lockEnded')}</div>
         )}
+
+        <p className="muted small center">{t('blocked.nudge')}</p>
 
         {info.last && (
           <div className="banner">

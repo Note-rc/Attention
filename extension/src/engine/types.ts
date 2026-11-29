@@ -76,6 +76,7 @@ export interface NotifySpec {
  * clearNotify: 清除已发出的系统通知(失败应静默)
  * focusTab: 聚焦到指定标签页及其所在窗口(失败应静默)
  * extensionUrl: 把扩展内路径转成完整地址
+ * isScreenLocked: 系统是否处于锁屏状态(未提供时按未锁屏算)
  */
 export interface Platform {
   setRedirectRules(rules: DnrRuleSpec[]): Promise<void>
@@ -88,6 +89,7 @@ export interface Platform {
   clearNotify(id: string): Promise<void>
   focusTab(tabId: number): Promise<void>
   extensionUrl(path: string): string
+  isScreenLocked?(): Promise<boolean>
 }
 
 /**

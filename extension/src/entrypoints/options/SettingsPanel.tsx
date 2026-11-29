@@ -41,6 +41,16 @@ export default function SettingsPanel({ state, notify }: { state: AppState; noti
   return (
     <div className="stack">
       <div className="panel stack">
+        <h3>{t('settings.aboutTitle')}</h3>
+        <p className="muted small">{t('settings.aboutBody')}</p>
+        <ul className="muted small" style={{ margin: 0, paddingLeft: 18 }}>
+          <li>{t('settings.about1')}</li>
+          <li>{t('settings.about2')}</li>
+          <li>{t('settings.about3')}</li>
+        </ul>
+      </div>
+
+      <div className="panel stack">
         <h3>{t('settings.languageTitle')}</h3>
         <p className="muted small">{t('settings.languageBody')}</p>
         <select

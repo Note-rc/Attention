@@ -4,7 +4,7 @@
     "description": "Extension name"
   },
   "extDescription": {
-    "message": "Pause before opening certain sites: pick a time limit, or write down a goal and get checked in on it.",
+    "message": "Attention is scarce. Before opening sites that pull you in, decide what you're here for and how long it's worth.",
     "description": "Extension description"
   }
 }

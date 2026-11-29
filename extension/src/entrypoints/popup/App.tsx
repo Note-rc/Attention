@@ -8,6 +8,7 @@ import { formatClock, formatCountdown, formatMinutes } from '@/ui/format'
 import { useAppState, useNow } from '@/ui/hooks'
 import Logo from '@/ui/Logo'
 import { buildOptionsHash } from '@/ui/optionsHash'
+import { totalsOf, withinDays } from '@/ui/stats'
 import T from '@/ui/T'
 
 /** “加入守门”下拉框里代表新建规则的选项值 */
@@ -60,6 +61,13 @@ export default function App() {
 
   const owner = host ? findTargetOwner(state.rules, { kind: 'web', value: host }) : null
 
+  // 今天已经投入了多少:已结束的会话加上各规则进行中的,按本地日统计
+  const activeSessions = items.flatMap((it) => (it.kind === 'session' ? [it.session] : []))
+  const todayTotals = totalsOf(
+    withinDays([...state.sessions, ...activeSessions], now, -new Date().getTimezoneOffset(), 1),
+    now,
+  )
+
   // 可以加入的已有规则:没删除的都行(停用的规则也可以先加进去)
   const joinable = state.rules.filter((r) => !r.deleted)
   // 选中的规则可能在别处被删掉了,这时退回新建
@@ -81,6 +89,15 @@ export default function App() {
         </button>
       </div>
 
+      {todayTotals.count > 0 && (
+        <span className="small muted">
+          {t('popup.today', {
+            count: todayTotals.count,
+            time: todayTotals.minutes === 0 ? t('fmt.underMinute') : formatMinutes(todayTotals.minutes),
+          })}
+        </span>
+      )}
+
       {items.length === 0 && (
         <div className="banner">{rules.length === 0 ? t('popup.noRules') : t('popup.noSession')}</div>
       )}
@@ -89,7 +106,7 @@ export default function App() {
         <div className="item" key={it.rule.id}>
           <div className="row-between">
             <b>{it.rule.name}</b>
-            {it.kind === 'locked' && <span className="badge badge-danger">{t('popup.locked')}</span>}
+            {it.kind === 'locked' && <span className="badge badge-warn">{t('popup.locked')}</span>}
             {it.kind === 'session' && it.session.mode === 'time' && <span className="badge badge-primary">{t('mode.time')}</span>}
             {it.kind === 'session' && it.session.mode === 'goal' && <span className="badge badge-primary">{t('mode.goal')}</span>}
           </div>
