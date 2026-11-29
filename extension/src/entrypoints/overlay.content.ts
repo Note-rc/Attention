@@ -172,7 +172,7 @@ function install(ctx: ContentScriptContext) {
       els.backdrop.style.display = 'none'
       return
     }
-    const now = serverNow()
+    const now = s.leftAt ?? serverNow()
     // 等待回答时会弹出对话框,此时不再显示角标
     const awaiting = s.mode === 'goal' && s.awaitingAnswerSince !== undefined
     const until = s.mode === 'time' ? s.deadlineAt : s.nextCheckInAt
@@ -221,10 +221,14 @@ function install(ctx: ContentScriptContext) {
   })
   els.leaveBtn.addEventListener('click', () => act(() => send({ type: 'session:finish', ruleId: state?.ruleId ?? '', answer: 'giveUp' })))
 
-  // 每秒刷新倒计时,到点时叫醒后台
+  // 每秒刷新倒计时,到点时叫醒后台(已暂停时不推进到期)
   ctx.setInterval(() => {
     const s = state
     if (!s) return
+    if (s.leftAt !== undefined) {
+      render()
+      return
+    }
     const now = serverNow()
     if (s.mode === 'time' && s.deadlineAt !== undefined && now >= s.deadlineAt) void kick()
     else if (s.mode === 'goal' && s.awaitingAnswerSince === undefined && s.nextCheckInAt !== undefined && now >= s.nextCheckInAt) void kick()

@@ -654,9 +654,37 @@ class EngineTest {
     }
 
     @Test
+    fun 导出时过滤仅本设备的ios和harmony目标且不改本地状态() = runBlocking {
+        addRule(RuleMode.TIME) {
+            it.copy(
+                targets = listOf(
+                    GuardTarget(TargetKind.ANDROID, APP, "视频"),
+                    GuardTarget(TargetKind.WEB, "youtube.com", "youtube.com"),
+                    GuardTarget(TargetKind.IOS, "opaque-ios-token"),
+                    GuardTarget(TargetKind.HARMONY, "opaque-harmony-token"),
+                ),
+            )
+        }
+        val json = engine.exportData()
+        assertTrue(json.contains("\"kind\": \"android\""))
+        assertTrue(json.contains("\"kind\": \"web\""))
+        assertFalse(json.contains("\"kind\": \"ios\""))
+        assertFalse(json.contains("\"kind\": \"harmony\""))
+        // 本地状态不受影响
+        assertEquals(
+            listOf(TargetKind.ANDROID, TargetKind.WEB, TargetKind.IOS, TargetKind.HARMONY),
+            state().rules.single().targets.map { it.kind },
+        )
+    }
+
+    @Test
     fun 导入无效数据被拒绝() = runBlocking {
         assertEquals(ImportResult.Fail("invalid_json"), engine.importData("不是 json"))
         assertEquals(ImportResult.Fail("invalid_json"), engine.importData("{\"rules\": []}"))
+        addRule(RuleMode.TIME)
+        val exported = engine.exportData()
+        val badRange = exported.replace("\"lockoutMin\": 30", "\"lockoutMin\": -1")
+        assertEquals(ImportResult.Fail("invalid_json"), engine.importData(badRange))
     }
 
     @Test

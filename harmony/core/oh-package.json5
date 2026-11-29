@@ -1,0 +1,8 @@
+{
+  "name": "@focusgate/core",
+  "version": "0.1.0",
+  "description": "FocusGate 鸿蒙端核心纯逻辑 HAR(FSM / 合并 / 校验)",
+  "main": "Index.ets",
+  "license": "MIT",
+  "dependencies": {}
+}

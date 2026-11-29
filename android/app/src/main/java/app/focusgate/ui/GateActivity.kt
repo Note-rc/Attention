@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -99,6 +100,7 @@ class GateActivity : ComponentActivity() {
         packageName0 = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
         val ended = intent.getStringExtra(EXTRA_ENDED)?.let { runCatching { SessionStatus.valueOf(it) }.getOrNull() }
         visibleRuleId = ruleId
+        error = null
         ui = GateUi.Loading
         lifecycleScope.launch {
             when (val r = Graph.engine.gateOpen(ruleId, packageName0)) {
@@ -151,7 +153,7 @@ class GateActivity : ComponentActivity() {
                 GateUi.Loading -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                 }
-                is GateUi.Ready -> ReadyCard(ui, onStartTime, onStartGoal, onLeave)
+                is GateUi.Ready -> key(ruleId) { ReadyCard(ui, onStartTime, onStartGoal, onLeave) }
             }
         }
     }

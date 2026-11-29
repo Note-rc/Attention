@@ -26,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,6 +92,8 @@ class BlockedActivity : ComponentActivity() {
         ruleId = intent.getStringExtra(EXTRA_RULE_ID).orEmpty()
         packageName0 = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
         visibleRuleId = ruleId
+        info = null
+        loaded = false
         error = null
         load()
     }
@@ -157,7 +160,7 @@ class BlockedActivity : ComponentActivity() {
                     Text(stringResource(R.string.blocked_rule_gone), style = MaterialTheme.typography.headlineSmall)
                     PrimaryButton(stringResource(R.string.blocked_home), ::leave)
                 }
-                else -> Content(current, now)
+                else -> key(ruleId) { Content(current, now) }
             }
         }
     }

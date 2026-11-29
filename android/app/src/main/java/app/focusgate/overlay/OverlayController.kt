@@ -8,12 +8,14 @@ import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -134,6 +136,8 @@ class OverlayController(
 
     private var model: OverlayModel? = null
     private var badgeView: TextView? = null
+    private var badgeLastWarn: Boolean? = null
+    private var badgeLastNight: Boolean? = null
     private var cardView: View? = null
     private var cardKey: String? = null
 
@@ -250,14 +254,16 @@ class OverlayController(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            // 避开右侧的信号、电量图标,竖直方向在状态栏中间
-            x = dp(104)
+            // 避开右侧的系统图标与刘海/挖孔安全区,竖直方向在状态栏中间
+            x = dp(104) + rightCutoutInset()
             y = maxOf(0, (statusBarHeight() - dp(BADGE_HEIGHT_DP)) / 2)
             title = "Attention:badge"
         }
         try {
             wm.addView(tv, params)
             badgeView = tv
+            badgeLastWarn = false
+            badgeLastNight = isNightMode()
         } catch (e: Exception) {
             badgeView = null
         }
@@ -268,7 +274,12 @@ class OverlayController(
         val tv = badgeView ?: return
         val (text, warn) = badgeText(badge)
         tv.text = text
-        tv.background = badgeBackground(warn)
+        val night = isNightMode()
+        if (badgeLastWarn != warn || badgeLastNight != night) {
+            tv.background = badgeBackground(warn)
+            badgeLastWarn = warn
+            badgeLastNight = night
+        }
         // 询问卡片弹出时角标没有意义(卡片本身就在问),隐藏掉
         tv.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
     }
@@ -283,15 +294,31 @@ class OverlayController(
         BadgeKind.AWAITING -> "" to false
     }
 
-    /** 状态栏高度,取不到时按 24dp 估算 */
+    /** 状态栏高度:API 30+ 优先走 WindowInsets,更低版本退回系统 dimen */
     private fun statusBarHeight(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val top = wm.currentWindowMetrics.windowInsets
+                .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+            if (top > 0) return top
+        }
         val id = service.resources.getIdentifier("status_bar_height", "dimen", "android")
         return if (id > 0) service.resources.getDimensionPixelSize(id) else dp(24)
     }
 
+    /** 横屏或右侧挖孔屏下的安全边距(API 30+),其他情况为 0 */
+    private fun rightCutoutInset(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return 0
+        return wm.currentWindowMetrics.windowInsets.displayCutout?.safeInsetRight ?: 0
+    }
+
+    private fun isNightMode(): Boolean =
+        (service.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
     private fun removeBadge() {
         badgeView?.let { runCatching { wm.removeView(it) } }
         badgeView = null
+        badgeLastWarn = null
+        badgeLastNight = null
     }
 
     // ---------------------------------------------------------------- 卡片

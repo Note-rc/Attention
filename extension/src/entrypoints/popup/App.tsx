@@ -124,12 +124,14 @@ export default function App() {
               <span className="small muted">
                 {it.session.awaitingAnswerSince !== undefined
                   ? t('popup.awaiting')
-                  : it.session.nextCheckInAt !== undefined
-                    ? t('popup.nextCheck', {
-                        time: formatClock(it.session.nextCheckInAt),
-                        every: formatMinutes(it.session.checkInIntervalMin ?? 0),
-                      })
-                    : ''}
+                  : it.session.leftAt !== undefined
+                    ? t('popup.paused')
+                    : it.session.nextCheckInAt !== undefined
+                      ? t('popup.nextCheck', {
+                          time: formatClock(it.session.nextCheckInAt),
+                          every: formatMinutes(it.session.checkInIntervalMin ?? 0),
+                        })
+                      : ''}
               </span>
               <div className="row">
                 <button

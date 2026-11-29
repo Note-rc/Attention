@@ -47,11 +47,11 @@ flowchart LR
 
 1. **不发 `leave` / `return`**:检测不到前台与离开,`graceLeaveSec` 在这两端不生效,设置里隐藏。
 2. **新增事件 `usageDue { at }`**:系统确认已用满当前计时段。
-   - 时间控制会话:等同到期 → `expired` + 按 `lockoutMin` 锁定 + `block{expired}`
-   - 目标会话且未在询问中:进入询问 → `promptCheckIn`
-3. **`deadlineAt` 作墙钟兜底**:系统回调丢失时由 `tick` 补上;与系统用量取较早者生效。离开期间墙钟不暂停,比 Android 更严——写进规格。
-4. **导出 / 导入**:导出过滤 `ios` / `harmony` 目标;导入仅含 web/android 目标的规则时标记「不适用本设备」。
-5. **新增测试向量** `fsm-managed.json`,专门覆盖 `usageDue`;已有向量不动。
+   - 时间控制会话:等同到期 → `expired` + 按 `lockoutMin` 锁定 + `block{expired}`。当系统只能延迟感知(如鸿蒙经拦截页 `want` 推断)时,`endedAt` 取 `min(at, deadlineAt)` 作为上界,并据此计算 `lockedUntil = endedAt + lockoutMin * 60000`,与 Chrome / Android 对齐,避免用户几小时后返回时被延迟误锁。
+   - 目标会话且未在询问中:进入询问 → `promptCheckIn`。
+3. **`deadlineAt` 作墙钟兜底**:系统回调丢失时由 `tick` 或平台日程到期回调补上;与系统用量取较早者生效。离开期间墙钟不暂停,比 Android 更严——写进规格。
+4. **导出 / 导入与校验**:导出过滤仅本设备的 `ios` / `harmony` 目标(Chrome 与 Android 端已对齐);导入仅含其他端目标的规则时标记「不适用本设备」。另需在规格中补充**跨设备导入校验语义**(校验字段类型、`mode` / `strictness` 枚举及数值范围,但不因跨设备合并触发 `target_conflict`),再由各端统一实现。
+5. **新增测试向量** `fsm-managed.json`,专门覆盖 `usageDue`(含 `at > deadlineAt` 延迟结算场景);已有向量不动。
 
 ## 分阶段交付
 

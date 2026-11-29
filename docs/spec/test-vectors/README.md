@@ -5,6 +5,7 @@
 ## 文件
 
 - `fsm.json`:会话状态机(`step` 与 `nextWakeAt`)
+- `fsm-managed.json`:托管平台(iOS / 鸿蒙)会话状态机(`usageDue` 及其延迟结算、幂等边界)
 - `web-target.json`:网站目标的规范化、匹配、优先级解析、重复检测
 - `merge.json`:规则、会话、设置的合并
 

@@ -52,12 +52,18 @@ class FocusAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 输入法、系统界面(通知栏、音量条)和本应用自己的守门页、拦截页、浮层只是盖在应用上方的临时窗口,
-     * 不代表用户切换了应用,必须忽略,否则弹出键盘或下拉通知栏就会被当成“离开”。
+     * 输入法、系统界面(通知栏、音量条)、权限申请弹窗和本应用自己的守门页、拦截页、浮层只是盖在应用上方的临时窗口,
+     * 不代表用户切换了应用,必须忽略,否则弹出键盘、下拉通知栏或授权框就会被当成“离开”。
+     * 注意权限控制器只忽略 GrantPermissionsActivity,不整包忽略,避免进入全屏权限管理页时仍算在目标应用内。
      */
     private fun isTransient(pkg: String, cls: String?): Boolean {
         if (pkg == packageName) return cls != MainActivity::class.java.name
         if (pkg == "android" || pkg == "com.android.systemui") return true
+        if ((pkg == "com.android.permissioncontroller" || pkg == "com.google.android.permissioncontroller") &&
+            cls?.endsWith("GrantPermissionsActivity") == true
+        ) {
+            return true
+        }
         return pkg in Graph.protectedPackages.inputMethodPackages()
     }
 

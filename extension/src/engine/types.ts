@@ -73,6 +73,8 @@ export interface NotifySpec {
  * sendToTab: 向标签页里的内容脚本发消息(失败应静默)
  * injectOverlay: 向标签页注入浮层脚本(重复注入应是幂等的,失败应静默)
  * notify: 弹出系统通知
+ * clearNotify: 清除已发出的系统通知(失败应静默)
+ * focusTab: 聚焦到指定标签页及其所在窗口(失败应静默)
  * extensionUrl: 把扩展内路径转成完整地址
  */
 export interface Platform {
@@ -83,6 +85,8 @@ export interface Platform {
   sendToTab(tabId: number, message: unknown): Promise<void>
   injectOverlay(tabId: number): Promise<void>
   notify(spec: NotifySpec): Promise<void>
+  clearNotify(id: string): Promise<void>
+  focusTab(tabId: number): Promise<void>
   extensionUrl(path: string): string
 }
 

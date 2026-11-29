@@ -87,6 +87,7 @@ export interface BlockedInfo {
  * goalText: 目标文本
  * nextCheckInAt: 下一次询问时间戳
  * awaitingAnswerSince: 正在等待回答的起始时间戳
+ * leftAt: 离开目标的时间戳,未离开时为空
  * intervalMin: 当前询问间隔
  * notYetStreak: 连续“还没完成”次数
  * maxNotDoneCount: 升级提醒的上限
@@ -101,6 +102,7 @@ export interface PageState {
   goalText?: string
   nextCheckInAt?: number
   awaitingAnswerSince?: number
+  leftAt?: number
   intervalMin?: number
   notYetStreak: number
   maxNotDoneCount: number

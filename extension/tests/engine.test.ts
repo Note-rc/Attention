@@ -18,6 +18,8 @@ class FakePlatform implements Platform {
   injected: number[] = []
   sent: Array<{ tabId: number; message: unknown }> = []
   notifications: NotifySpec[] = []
+  clearedNotifications: string[] = []
+  focusedTabs: number[] = []
 
   async setRedirectRules(rules: DnrRuleSpec[]) {
     this.dnr = rules
@@ -42,6 +44,12 @@ class FakePlatform implements Platform {
   }
   async notify(spec: NotifySpec) {
     this.notifications.push(spec)
+  }
+  async clearNotify(id: string) {
+    this.clearedNotifications.push(id)
+  }
+  async focusTab(tabId: number) {
+    this.focusedTabs.push(tabId)
   }
   extensionUrl(path: string) {
     return EXT + path
@@ -308,13 +316,22 @@ describe('engine', () => {
       expect(state).toMatchObject({ mode: 'goal', phase: 'checkIn', goalText: '看完那个教程' })
     })
 
-    it('没有可见的标签页时用通知兜底', async () => {
+    it('没有可见的标签页时用通知兜底,回答和点击正文都会清理通知', async () => {
       ytTab(1, false)
       await env.engine.startGoal('r1', '看完那个教程', 10)
       env.clock.t += 10 * MIN
       await env.engine.tick()
       expect(env.platform.notifications).toHaveLength(1)
       expect(env.platform.notifications[0]).toMatchObject({ id: 'checkin:r1', buttons: ['完成了', '还没'] })
+
+      await env.engine.openCheckInNotification('r1')
+      expect(env.platform.clearedNotifications).toContain('checkin:r1')
+      expect(env.platform.focusedTabs).toEqual([1])
+      expect(env.platform.injected).toContain(1)
+
+      env.platform.clearedNotifications = []
+      await env.engine.answer('r1', 'notYet')
+      expect(env.platform.clearedNotifications).toContain('checkin:r1')
     })
 
     it('关闭通知开关后不再发通知', async () => {
@@ -473,6 +490,7 @@ describe('engine', () => {
 
         await env.engine.tabsChanged()
         expect((await session())?.leftAt).toBe(env.clock.t)
+        expect(await env.engine.pageState('https://www.youtube.com/watch?v=abc')).toMatchObject({ leftAt: env.clock.t })
 
         // 在后台挂了 5 分钟(在默认的 10 分钟宽限期内),会话没有到期,也没有消耗时间
         env.clock.t += 5 * MIN
@@ -735,12 +753,49 @@ describe('engine', () => {
       expect(other.platform.dnr).toHaveLength(1)
     })
 
+    it('导出时过滤仅本设备的 ios 与 harmony 目标,且不影响本地状态', async () => {
+      await addRule({
+        targets: [
+          { kind: 'web', value: 'youtube.com', addedAt: 0 },
+          { kind: 'android', value: 'com.example.video', addedAt: 0 },
+          { kind: 'ios', value: 'opaque-ios-token', addedAt: 0 },
+          { kind: 'harmony', value: 'opaque-harmony-token', addedAt: 0 },
+        ],
+      })
+      const { json } = await env.engine.exportData()
+      const exported = JSON.parse(json) as { rules: GuardRule[] }
+      expect(exported.rules[0].targets.map((t) => t.kind)).toEqual(['web', 'android'])
+      expect((await env.engine.snapshot()).rules[0].targets.map((t) => t.kind)).toEqual([
+        'web',
+        'android',
+        'ios',
+        'harmony',
+      ])
+    })
+
     it('非法数据被拒绝且不改变状态', async () => {
       await addRule()
       expect(await env.engine.importData('不是 json')).toMatchObject({ ok: false, error: 'invalid_json' })
       expect(await env.engine.importData('{"version":2}')).toMatchObject({ ok: false, error: 'invalid_json' })
       expect(await env.engine.importData('{"version":1,"rules":[{"id":1}]}')).toMatchObject({ ok: false })
+      const { json } = await env.engine.exportData()
+      const badMode = JSON.parse(json)
+      badMode.rules[0].mode = 'invalid'
+      expect(await env.engine.importData(JSON.stringify(badMode))).toMatchObject({ ok: false, error: 'invalid_json' })
+      const badLockout = JSON.parse(json)
+      badLockout.rules[0].lockoutMin = -5
+      expect(await env.engine.importData(JSON.stringify(badLockout))).toMatchObject({ ok: false, error: 'invalid_json' })
       expect((await env.engine.snapshot()).rules).toHaveLength(1)
+    })
+
+    it('跨设备同目标不同 id 的规则允许合并,不因 target_conflict 拒收', async () => {
+      await addRule()
+      const { json } = await env.engine.exportData()
+      const data = JSON.parse(json)
+      data.rules[0].id = 'r-other-device'
+      data.rules[0].deviceId = 'other-dev'
+      expect(await env.engine.importData(JSON.stringify(data))).toMatchObject({ ok: true, rules: 1 })
+      expect((await env.engine.snapshot()).rules.map((r) => r.id)).toEqual(['r1', 'r-other-device'])
     })
 
     it('导入时更新的一方整条记录覆盖,放宽的改动立即生效', async () => {

@@ -1,0 +1,47 @@
+{
+  "dashboardUrl": "https://dashboard.morningcodelabs.com",
+  "projectId": "attention",
+  "projectName": "Attention 注意力",
+  "owners": [
+    "ruicai"
+  ],
+  "snapshotFile": ".dashboard/snapshot.json",
+  "analysis": {
+    "include": [
+      "README*",
+      "docs/**",
+      "extension/src/**",
+      "extension/tests/**",
+      "extension/e2e/**",
+      "extension/package.json",
+      "extension/wxt.config.ts",
+      "android/app/src/**",
+      "android/app/build.gradle.kts",
+      "android/e2e/**",
+      "ios/README.md",
+      "harmony/README.md"
+    ],
+    "exclude": [
+      ".git/**",
+      ".env*",
+      "**/*.key",
+      "**/*.pem",
+      "**/*.jks",
+      "**/*.keystore",
+      "**/*credential*",
+      "**/*secret*",
+      "**/local.properties",
+      "node_modules/**",
+      "vendor/**",
+      "dist/**",
+      "build/**",
+      ".output*/**",
+      ".wxt/**",
+      "**/screenshots/**",
+      "coverage/**"
+    ],
+    "recentCommits": 20,
+    "maxFiles": 200,
+    "maxFileBytes": 200000
+  }
+}

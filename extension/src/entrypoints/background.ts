@@ -44,12 +44,17 @@ export default defineBackground(() => {
   browser.tabs.onActivated.addListener(() => safe(engine.tabsChanged()))
   browser.windows.onFocusChanged.addListener(() => safe(engine.tabsChanged()))
 
-  // 通知按钮:0 = 完成了,1 = 还没
+  // 通知按钮:0 = 完成了,1 = 还没;点击通知正文则聚焦回对应标签页并刷新浮层
   browser.notifications.onButtonClicked.addListener((id, index) => {
     if (!id.startsWith('checkin:')) return
     const ruleId = id.slice('checkin:'.length)
     safe(engine.answer(ruleId, index === 0 ? 'done' : 'notYet'))
     safe(browser.notifications.clear(id))
+  })
+  browser.notifications.onClicked.addListener((id) => {
+    if (!id.startsWith('checkin:')) return
+    const ruleId = id.slice('checkin:'.length)
+    safe(engine.openCheckInNotification(ruleId))
   })
 
   // 页面、内容脚本发来的命令

@@ -3,6 +3,10 @@ package app.focusgate.platform
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 
 /**
@@ -17,15 +21,50 @@ class ProtectedPackages(private val context: Context) {
     @Volatile
     private var cachedAt = 0L
 
+    @Volatile
+    private var imeCached: Set<String>? = null
+
+    @Volatile
+    private var imeCachedAt = 0L
+
+    init {
+        runCatching {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    imeCached = null
+                    cachedAt = 0L
+                }
+            }
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ENABLED_INPUT_METHODS),
+                false,
+                observer,
+            )
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD),
+                false,
+                observer,
+            )
+        }
+    }
+
     /** 该包名是否受保护 */
     fun isProtected(packageName: String): Boolean = snapshot().contains(packageName)
 
-    /** 输入法的包名,键盘弹出时它的窗口不应被当成“切换了应用” */
-    fun inputMethodPackages(): Set<String> = try {
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.enabledInputMethodList.map { it.packageName }.toSet()
-    } catch (e: Exception) {
-        emptySet()
+    /** 输入法的包名,键盘弹出时它的窗口不应被当成“切换了应用”(带缓存并在输入法变更时失效) */
+    fun inputMethodPackages(): Set<String> {
+        val now = System.currentTimeMillis()
+        val cur = imeCached
+        if (cur != null && now - imeCachedAt < CACHE_MS) return cur
+        val fresh = try {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.enabledInputMethodList.map { it.packageName }.toSet()
+        } catch (e: Exception) {
+            emptySet()
+        }
+        imeCached = fresh
+        imeCachedAt = now
+        return fresh
     }
 
     private fun snapshot(): Set<String> {

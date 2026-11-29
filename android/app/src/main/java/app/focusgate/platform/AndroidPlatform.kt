@@ -89,9 +89,13 @@ class AndroidPlatform(
         android.os.Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    private fun packageOfRule(ruleId: String): String? =
-        Graph.engine.state.value?.rules?.firstOrNull { it.id == ruleId }
+    private fun packageOfRule(ruleId: String): String? {
+        val state = Graph.engine.state.value ?: return null
+        val activeTarget = state.runtime[ruleId]?.session?.targetValue?.takeIf { it.isNotBlank() }
+        if (activeTarget != null) return activeTarget
+        return state.rules.firstOrNull { it.id == ruleId }
             ?.targets?.firstOrNull { it.kind == TargetKind.ANDROID }?.value
+    }
 
     @Synchronized
     private fun allowLaunch(key: String, visible: Boolean): Boolean {

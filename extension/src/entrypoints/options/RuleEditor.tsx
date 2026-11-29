@@ -53,9 +53,11 @@ export default function RuleEditor({ initial, isNew, preAdded, state, onClose, o
   const owns = (target: Pick<GuardTarget, 'kind' | 'value' | 'pathPrefix'>) =>
     findTargetOwner(state.rules, target, draft.id)
 
+  const webTargets = draft.targets.filter((tg) => tg.kind === 'web')
+
   const addTarget = (value: string, pathPrefix?: string): string | null => {
     const key = `${value}|${pathPrefix ?? ''}`
-    if (draft.targets.some((tg) => `${tg.value}|${tg.pathPrefix ?? ''}` === key)) return t('editor.alreadyAdded')
+    if (webTargets.some((tg) => `${tg.value}|${tg.pathPrefix ?? ''}` === key)) return t('editor.alreadyAdded')
     const owner = owns({ kind: 'web', value, pathPrefix })
     if (owner) return t('editor.ownedBy', { rule: owner.name })
     const target: GuardTarget = {
@@ -93,7 +95,7 @@ export default function RuleEditor({ initial, isNew, preAdded, state, onClose, o
   const removeTarget = (target: GuardTarget) =>
     setDraft((d) => ({
       ...d,
-      targets: d.targets.filter((x) => !(x.value === target.value && x.pathPrefix === target.pathPrefix)),
+      targets: d.targets.filter((x) => !(x.kind === target.kind && x.value === target.value && x.pathPrefix === target.pathPrefix)),
     }))
 
   const toggleDuration = (m: number) => {
@@ -129,7 +131,7 @@ export default function RuleEditor({ initial, isNew, preAdded, state, onClose, o
   }
 
   const presetsLeft = PRESETS.filter((p) =>
-    p.hosts.some((h) => !draft.targets.some((tg) => tg.value === h) && !owns({ kind: 'web', value: h })),
+    p.hosts.some((h) => !webTargets.some((tg) => tg.value === h) && !owns({ kind: 'web', value: h })),
   )
 
   const title = t(isNew ? 'editor.titleAdd' : 'editor.titleEdit')
@@ -159,8 +161,8 @@ export default function RuleEditor({ initial, isNew, preAdded, state, onClose, o
         <div className="stack-sm">
           <span className="section-title">{t('editor.sites')}</span>
           <div className="chips">
-            {draft.targets.length === 0 && <span className="muted">{t('editor.noSites')}</span>}
-            {draft.targets.map((tg) => (
+            {webTargets.length === 0 && <span className="muted">{t('editor.noSites')}</span>}
+            {webTargets.map((tg) => (
               <span className="target" key={`${tg.value}|${tg.pathPrefix ?? ''}`}>
                 {tg.label ?? tg.value}
                 <button type="button" aria-label={t('editor.removeAria', { host: tg.value })} onClick={() => removeTarget(tg)}>

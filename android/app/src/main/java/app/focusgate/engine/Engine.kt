@@ -312,10 +312,14 @@ class Engine(
     }
 
     suspend fun exportData(): String = serial { w ->
+        // iOS 与鸿蒙的目标为仅本设备不透明 token,导出时过滤掉
+        val rules = w.rules.map { rule ->
+            rule.copy(targets = rule.targets.filter { it.kind != TargetKind.IOS && it.kind != TargetKind.HARMONY })
+        }
         val payload = ExportPayload(
             version = 1,
             exportedAt = w.now,
-            rules = w.rules.toList(),
+            rules = rules,
             sessions = w.sessions.toList(),
             settings = w.settings,
         )
@@ -330,7 +334,7 @@ class Engine(
         } catch (e: IllegalArgumentException) {
             return@serial ImportResult.Fail("invalid_json")
         }
-        if (data.version != 1) return@serial ImportResult.Fail("invalid_json")
+        if (!isValidImportPayload(data)) return@serial ImportResult.Fail("invalid_json")
 
         w.rules = mergeRules(w.rules, data.rules).toMutableList()
         w.sessions = mergeSessions(w.sessions, data.sessions).toMutableList()

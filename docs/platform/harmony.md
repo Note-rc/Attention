@@ -56,8 +56,8 @@ interface Enforcer {
 }
 ```
 
-- `GuardKitEnforcer`:调用 Screen Time Guard Kit
-- `SoftEnforcer`:空操作或仅本地提醒,供界面与状态机联调
+- `GuardKitEnforcer`:调用 Screen Time Guard Kit;每次 `sync()` 除写入当前策略外,需显式清理已结束或失效会话对应的历史策略,防止触达 50 条上限(错误码 `1019000004`);启动时做运行时能力探测(地区、隐私空间、应用分身、授权是否有效),不可用时自动降级到 `SoftEnforcer` 并在界面提示
+- `SoftEnforcer`:空操作或仅本地提醒,供界面与状态机联调及能力受限设备降级使用
 
 ## 目标模型
 
@@ -102,7 +102,7 @@ sequenceDiagram
 处理:
 
 1. 按 token 找到规则 → 送入 `open`
-2. 若 `strategyNames` 含本应用写入的策略名 → 视为系统已触发 → 送入 `usageDue`(时间以收到 want 为准,与真实触发时刻可能略有偏差,写进规格)
+2. 若 `strategyNames` 含本应用写入的策略名 → 视为系统已触发 → 送入 `usageDue`。由于系统不主动后台唤醒本应用,时间控制会话延迟结算时,FSM 以 `min(wantAt, deadlineAt)` 作为 `endedAt` 上界并据此计算 `lockedUntil`,避免用户几小时后切回时被延迟误锁(写进 `fsm-managed.json`)
 
 Gate / 询问只能在本应用页面完成(系统拦截页文案与样式不可自定义)。
 
@@ -110,25 +110,30 @@ Gate / 询问只能在本应用页面完成(系统拦截页文案与样式不可
 
 Gate 选定后:
 
-1. 摘掉该规则的访问限制
+1. 摘掉该规则的访问限制,并在 `GuardKitEnforcer.sync()` 中清理已结束会话的历史策略
 2. 按模式建立守护策略(策略名仅字母、数字、下划线 → 会话 ID 去掉连字符):
 
 | 场景 | 策略 |
 |--|--|
-| 时间控制 | 共享时长策略,额度 = `durationMin`,用尽后系统限制 |
-| 锁定 | 总时长策略,时长 = `lockoutMin` |
+| 时间控制 | 共享时长策略(`INCLUSIVE_DURATION_TYPE`),额度 = `durationMin`,用尽后系统限制 |
+| 锁定 | 总时长策略(`TOTAL_DURATION_TYPE`),时长 = `lockoutMin`,启动后立即持续限制 |
 | 目标询问 | 起止时间策略 + `startGuardStrategy(name, startDate)` 在 `nextCheckInAt` 启动强制打断;另配系统提醒作提示 |
 
-精度为分钟;策略数量上限 50。
+精度为分钟;策略数量上限 50(超限返回 `1019000004`,必须随 `sync()` 清理历史策略)。
 
-## 已知限制
+## 已知限制与应对
 
-| 限制 | 说明 |
+| 限制 | 说明与应对 |
 |--|--|
 | ACL 仅企业开发者 | 个人账号只能交付 `soft` |
-| 设备 / 地区 | Phone、Tablet;中国境内主空间;不分身 / 隐私空间 |
+| 设备 / 地区 / 空间 | 仅中国境内 Phone / Tablet 主空间,不支持分身与隐私空间;运行时探测不可用或授权撤回时自动降级到 `SoftEnforcer` 并提示 |
 | 拦截 UI | 系统托管,不可自定义 |
-| 策略语义细节 | 共享时长用尽行为、`startDate` 精度等文档未逐条写透,**须真机验证**;第二阶段先做最小验证 Demo |
+| 策略数量上限 50 | `sync()` 主动停止并删除已结束会话的策略,避免累计触发 `1019000004` |
+| 策略语义细节 | 共享时长用尽行为、`TOTAL_DURATION_TYPE` 与 `startDate` 精度等文档未逐条写透,**须真机验证**;第二阶段先做最小验证 Demo |
+
+## 可选增强(上架后)
+
+- **实况窗(Live View Kit)**:可用 `TIMER` 场景在状态栏胶囊与锁屏展示倒计时,但正式权限需在 AppGallery Connect 申请且要求应用已上架、月活 ≥ 1000(限工具类、端侧创建、单次 ≤ 8 小时、中国境内手机/平板),仅作为上架后的可选体验增强,不作为第一阶段 `soft` / `guard` 的替代角标。
 
 ## 里程碑
 

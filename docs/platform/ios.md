@@ -12,7 +12,7 @@
 | 强制拦截 | `ManagedSettingsStore.shield` |
 | 本地存储 | App Group 容器内 JSON |
 
-模拟器不支持 Family Controls,必须真机。
+最低支持版本:**iOS 16+**(支持个人模式 `FamilyControls` `.individual` 授权);Shield 主按钮直接拉起主 App(`.openParentalControlsApp`)需 **iOS 26.5+**,更低版本走本地通知兜底。模拟器不支持 Family Controls,必须真机。
 
 ## 目录规划
 
@@ -37,13 +37,13 @@ ios/
 
 ## 存储
 
-放在 App Group,原子写入(先写临时文件再替换),多进程用文件协调:
+放在 App Group,采用**原子写 JSON + 单写者合并**(先写临时文件再替换),避免在扩展进程里使用 WAL SQLite 或长时间持锁导致挂起触发 `0xdead10cc`:
 
 | 文件 | 谁读写 | 内容 |
 |--|--|--|
-| `state.json` | App + 扩展 | 规则、运行态、设置(尽量小) |
+| `state.json` | App 写 / 扩展只读 | 规则、运行态、设置(尽量小) |
 | `history.json` | 仅 App | 已结束会话 |
-| 待合并会话文件 | 扩展追加 / App 合并 | 扩展内存上限约 6 MB,禁止在扩展里拉整份历史 |
+| 扩展 inbox / 待合并文件 | 各扩展写独立文件 / App 合并 | 扩展动作与已结束会话;扩展内存上限约 6 MB,禁止拉整份历史 |
 
 ## 目标模型
 
@@ -95,11 +95,12 @@ sequenceDiagram
 
 Gate 选定后:
 
-1. 对该规则 store **摘掉** shield
-2. `DeviceActivityCenter.startMonitoring`,用量阈值:
-   - 时间控制 = `durationMin`
-   - 目标会话 = 当前询问间隔
-3. `eventDidReachThreshold` → 送入 `usageDue` → 重新加 shield(锁定或询问样式);目标询问可再发时间敏感通知
+1. 对该规则 store **摘掉** shield(若存在跨规则分类重叠,见下方限制处理)
+2. `DeviceActivityCenter.startMonitoring`:
+   - 每次会话使用独立 `DeviceActivityName`(如 `session_<sessionId>`),会话结束或替换时显式 `stopMonitoring` 释放名额
+   - `DeviceActivityEvent` 必须设置 `includesPastActivity: false`,用量阈值:时间控制 = `durationMin`,目标会话 = 当前询问间隔
+   - **后台墙钟兜底**:主 App 挂起后无法跑 `tick`;对 `>= 15` 分钟的会话,将 `DeviceActivitySchedule.intervalEnd` 设为 `deadlineAt`,用扩展里的 `intervalDidEnd` 兜底重新加 shield(系统回调允许轻微延迟);`< 15` 分钟的会话靠用量阈值 + 本地通知提醒
+3. `eventDidReachThreshold` / `intervalDidEnd` 按 `sessionId` 做幂等校验(忽略过期会话的晚到回调)→ 送入 `usageDue` → 重新加 shield(锁定或询问样式);目标询问可再发时间敏感通知
 
 ### 询问按钮
 
@@ -112,9 +113,15 @@ Gate 选定后:
 |--|--|
 | Family Controls 开发 / 分发权益 | 付费账号申请;上架时主 App 与每个扩展各申请一次 |
 | token 偶发漂移 | 未知 token → 通用守门样式 |
-| 阈值过早触发 | 记录监控开始时刻;墙钟不足阈值 90% 则重新监控 |
-| 监控活动 ≤20、shield token ≤50、命名 store ≤50 | 规则数与每规则活动数在校验中限制 |
-| 日程最短约 15 分钟 | 5 / 10 分钟档位靠用量阈值;日程仅兜底 |
+| 阈值过早触发 | 记录监控开始时刻;墙钟不足阈值 90% 则重新监控;事件设置 `includesPastActivity: false` |
+| 跨规则分类 / 应用重叠 | 多个命名 store 呈「最严格者胜」;在 `Enforcer.sync` 中合并有效 shield 集合(单 store 内用 `.specific(categories, except: apps)` 表达放行例外),或在校验时禁止重叠 |
+| 监控活动 ≤20、shield token ≤50、命名 store ≤50 | 规则数与每规则活动数在校验中限制,会话结束及时 `stopMonitoring` |
+| 日程最短约 15 分钟 | 5 / 10 分钟档位靠用量阈值 + 本地通知;≥15 分钟用 `intervalEnd = deadlineAt` 兜底 |
+
+## 可选增强(MVP 之后)
+
+- **桌面 Widget / App Intents / 快捷指令自动化**:作为低摩擦快捷入口(如「打开某 App 时直接跳转 Gate 页」),补充但不替代 Shield 主路径。
+- **Live Activities(灵动岛 / 锁屏实时活动)**:展示会话倒计时,需独立 Widget Extension 且只能在前台启动,作为可选体验增强。
 
 ## 里程碑
 

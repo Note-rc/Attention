@@ -1,0 +1,280 @@
+{
+  "description": "托管平台(iOS / 鸿蒙)会话状态机测试向量,覆盖 usageDue 正常触发、延迟结算与幂等边界,格式与匹配语义见 README.md",
+  "ctx": { "deviceId": "dev-managed", "tzOffsetMin": 0 },
+  "baseRule": {
+    "id": "r1",
+    "name": "短视频",
+    "targets": ["ios:opaque-selection-1"],
+    "enabled": true,
+    "mode": "ask",
+    "defaultDurationMin": 15,
+    "durationOptionsMin": [5, 10, 15, 30],
+    "lockoutMin": 30,
+    "checkInIntervalMin": 15,
+    "graceLeaveSec": 60,
+    "maxNotDoneCount": 3,
+    "strictness": "friction",
+    "deviceId": "dev-a",
+    "schemaVersion": 1,
+    "updatedAt": 0,
+    "deleted": false
+  },
+  "cases": [
+    {
+      "name": "managed_time_usage_due_before_deadline: 墙钟未到但系统用量先满,立即到期并按 lockoutMin 锁定",
+      "steps": [
+        {
+          "event": { "type": "startTime", "at": 1000, "sessionId": "s1", "durationMin": 15 },
+          "expect": {
+            "effects": [{ "type": "allow" }],
+            "runtime": { "session": { "id": "s1", "mode": "time", "deadlineAt": 901000, "status": "active" } }
+          }
+        },
+        {
+          "event": { "type": "usageDue", "at": 850000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "s1", "mode": "time", "status": "expired", "endedAt": 850000, "updatedAt": 850000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": 2650000 }
+          }
+        },
+        {
+          "event": { "type": "open", "at": 900000 },
+          "expect": {
+            "effects": [{ "type": "block", "reason": "lockout" }],
+            "runtime": { "lockedUntil": 2650000 }
+          }
+        },
+        {
+          "event": { "type": "open", "at": 2650000 },
+          "expect": {
+            "effects": [{ "type": "gate" }],
+            "runtime": { "session": null, "lockedUntil": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "managed_time_usage_due_delayed_in_lockout: 延迟收到 usageDue(超过 deadlineAt 但仍在锁定期内),以 deadlineAt 作为 endedAt 基准",
+      "steps": [
+        {
+          "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 },
+          "expect": {
+            "effects": [{ "type": "allow" }],
+            "runtime": { "session": { "id": "s1", "deadlineAt": 300000 } }
+          }
+        },
+        {
+          "event": { "type": "usageDue", "at": 1200000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "s1", "status": "expired", "endedAt": 300000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": 2100000 }
+          }
+        },
+        {
+          "event": { "type": "open", "at": 1200000 },
+          "expect": {
+            "effects": [{ "type": "block", "reason": "lockout" }],
+            "runtime": { "lockedUntil": 2100000 }
+          }
+        }
+      ]
+    },
+    {
+      "name": "managed_time_usage_due_delayed_past_lockout: 几小时后才收到 usageDue(已过 deadlineAt + lockoutMin),结算到期后不再延迟误锁",
+      "steps": [
+        {
+          "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 },
+          "expect": { "effects": [{ "type": "allow" }] }
+        },
+        {
+          "event": { "type": "usageDue", "at": 7200000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "s1", "status": "expired", "endedAt": 300000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": null }
+          }
+        },
+        {
+          "event": { "type": "open", "at": 7200000 },
+          "expect": {
+            "effects": [{ "type": "gate" }],
+            "runtime": { "session": null, "lockedUntil": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "managed_time_usage_due_lockout_zero: 锁定期为 0 时 usageDue 仅拦截当次,不设置 lockedUntil",
+      "rule": { "lockoutMin": 0 },
+      "steps": [
+        {
+          "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 },
+          "expect": { "effects": [{ "type": "allow" }] }
+        },
+        {
+          "event": { "type": "usageDue", "at": 280000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "s1", "status": "expired", "endedAt": 280000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": null }
+          }
+        },
+        {
+          "event": { "type": "open", "at": 280001 },
+          "expect": { "effects": [{ "type": "gate" }] }
+        }
+      ]
+    },
+    {
+      "name": "managed_goal_usage_due_and_idempotent: 目标会话 usageDue 触发询问、重复回调幂等、升级提醒并结束",
+      "rule": { "mode": "goal", "maxNotDoneCount": 2, "checkInIntervalMin": 15 },
+      "steps": [
+        {
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "写完周报初稿", "intervalMin": 10 },
+          "expect": {
+            "effects": [{ "type": "allow" }],
+            "runtime": { "session": { "id": "s1", "mode": "goal", "nextCheckInAt": 600000, "awaitingAnswerSince": null } }
+          }
+        },
+        {
+          "event": { "type": "usageDue", "at": 580000 },
+          "expect": {
+            "effects": [{ "type": "promptCheckIn" }],
+            "runtime": { "session": { "id": "s1", "awaitingAnswerSince": 580000, "updatedAt": 580000 } }
+          }
+        },
+        {
+          "event": { "type": "usageDue", "at": 590000 },
+          "expect": {
+            "effects": [],
+            "runtime": { "session": { "id": "s1", "awaitingAnswerSince": 580000 } }
+          }
+        },
+        {
+          "event": { "type": "answer", "at": 600000, "answer": "notYet" },
+          "expect": {
+            "effects": [],
+            "runtime": { "session": { "checkInIntervalMin": 10, "nextCheckInAt": 1200000, "awaitingAnswerSince": null } }
+          }
+        },
+        {
+          "event": { "type": "usageDue", "at": 1250000 },
+          "expect": {
+            "effects": [{ "type": "promptCheckIn" }],
+            "runtime": { "session": { "awaitingAnswerSince": 1250000 } }
+          }
+        },
+        {
+          "event": { "type": "answer", "at": 1260000, "answer": "notYet" },
+          "expect": {
+            "effects": [{ "type": "suggestLeave" }],
+            "runtime": { "session": { "checkInIntervalMin": 5, "nextCheckInAt": 1560000, "awaitingAnswerSince": null } }
+          }
+        },
+        {
+          "event": { "type": "usageDue", "at": 1550000 },
+          "expect": {
+            "effects": [{ "type": "promptCheckIn" }],
+            "runtime": { "session": { "awaitingAnswerSince": 1550000 } }
+          }
+        },
+        {
+          "event": { "type": "answer", "at": 1560000, "answer": "done" },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "s1", "status": "ended", "endedAt": 1560000 } }
+            ],
+            "runtime": { "session": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "managed_usage_due_noop_when_idle_or_locked: 空闲或锁定期内收到晚到 usageDue 静默忽略,不产生 rejected",
+      "steps": [
+        {
+          "event": { "type": "usageDue", "at": 1000 },
+          "expect": {
+            "effects": [],
+            "runtime": { "session": null, "lockedUntil": null }
+          }
+        },
+        {
+          "event": { "type": "startTime", "at": 2000, "sessionId": "s1", "durationMin": 5 },
+          "expect": { "effects": [{ "type": "allow" }] }
+        },
+        {
+          "event": { "type": "usageDue", "at": 302000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "s1", "status": "expired", "endedAt": 302000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": 2102000 }
+          }
+        },
+        {
+          "event": { "type": "usageDue", "at": 310000 },
+          "expect": {
+            "effects": [],
+            "runtime": { "session": null, "lockedUntil": 2102000 }
+          }
+        },
+        {
+          "event": { "type": "usageDue", "at": 2102000 },
+          "expect": {
+            "effects": [],
+            "runtime": { "session": null, "lockedUntil": null }
+          }
+        }
+      ]
+    },
+    {
+      "name": "managed_emergency_unlock_usage_due: 紧急解锁产生的 5 分钟会话同样支持 usageDue 到期并重新锁定",
+      "rule": { "durationOptionsMin": [5], "lockoutMin": 10, "strictness": "friction" },
+      "steps": [
+        {
+          "event": { "type": "startTime", "at": 0, "sessionId": "s1", "durationMin": 5 },
+          "expect": { "effects": [{ "type": "allow" }] }
+        },
+        {
+          "event": { "type": "usageDue", "at": 300000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "s1", "status": "expired", "endedAt": 300000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": 900000 }
+          }
+        },
+        {
+          "event": { "type": "emergencyUnlock", "at": 310000, "sessionId": "e1" },
+          "expect": {
+            "effects": [{ "type": "allow" }],
+            "runtime": { "session": { "id": "e1", "mode": "time", "emergency": true, "deadlineAt": 610000 }, "lockedUntil": null, "emergencyUsed": 1 }
+          }
+        },
+        {
+          "event": { "type": "usageDue", "at": 600000 },
+          "expect": {
+            "effects": [
+              { "type": "sessionEnded", "session": { "id": "e1", "status": "expired", "emergency": true, "endedAt": 600000 } },
+              { "type": "block", "reason": "expired" }
+            ],
+            "runtime": { "session": null, "lockedUntil": 1200000 }
+          }
+        }
+      ]
+    }
+  ]
+}

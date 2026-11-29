@@ -71,5 +71,16 @@ export const chromePlatform: Platform = {
     })
   },
 
+  async clearNotify(id: string) {
+    await browser.notifications.clear(id).catch(() => undefined)
+  },
+
+  async focusTab(tabId: number) {
+    const tab = await browser.tabs.update(tabId, { active: true }).catch(() => undefined)
+    if (tab?.windowId !== undefined) {
+      await browser.windows.update(tab.windowId, { focused: true }).catch(() => undefined)
+    }
+  },
+
   extensionUrl,
 }

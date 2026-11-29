@@ -105,11 +105,13 @@ export default function RulesPanel({ state, onEdit, onNew, notify }: Props) {
             </div>
 
             <div className="chips">
-              {rule.targets.map((tg) => (
-                <span className="badge" key={`${tg.value}|${tg.pathPrefix ?? ''}`}>
-                  {tg.label ?? tg.value}
-                </span>
-              ))}
+              {rule.targets
+                .filter((tg) => tg.kind === 'web')
+                .map((tg) => (
+                  <span className="badge" key={`${tg.value}|${tg.pathPrefix ?? ''}`}>
+                    {tg.label ?? tg.value}
+                  </span>
+                ))}
             </div>
             <span className="small muted">{ruleSummary(rule)}</span>
 

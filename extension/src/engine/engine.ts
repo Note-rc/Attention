@@ -25,7 +25,7 @@ import type {
 import { buildPageUrl, parsePageParams, type PageName } from './pageUrl'
 import { dropLegacyRule, dropLegacySettings, loadState, migrateSession, saveState } from './storage'
 import type { AppState, EngineDeps, TabInfo } from './types'
-import { validateRuleDraft } from './validate'
+import { isValidImportPayload, validateRuleDraft } from './validate'
 
 /** 历史会话保留天数与条数上限 */
 const HISTORY_DAYS = 90
@@ -153,6 +153,7 @@ export class Engine {
         goalText: s.goalText,
         nextCheckInAt: s.nextCheckInAt,
         awaitingAnswerSince: s.awaitingAnswerSince,
+        leftAt: s.leftAt,
         intervalMin: s.checkInIntervalMin,
         notYetStreak: streak,
         maxNotDoneCount: rule.maxNotDoneCount,
@@ -258,6 +259,23 @@ export class Engine {
     })
   }
 
+  /** 点击目标询问通知正文:清掉通知并切回该规则对应的标签页,让用户在浮层里回答 */
+  openCheckInNotification(ruleId: string): Promise<void> {
+    return this.run((w) => {
+      const rule = this.activeRule(w, ruleId)
+      w.after.push(async () => {
+        await this.deps.platform.clearNotify(`checkin:${ruleId}`)
+        if (!rule) return
+        const tabs = await this.tabsOfRule(w, rule)
+        const target = tabs[0]
+        if (!target) return
+        await this.deps.platform.focusTab(target.id)
+        await this.deps.platform.injectOverlay(target.id)
+        await this.deps.platform.sendToTab(target.id, { type: 'state-changed' })
+      })
+    })
+  }
+
   // ---------------------------------------------------------------- 配置命令
 
   saveRule(draft: GuardRule): Promise<{ ok: true; rule: GuardRule } | Failure> {
@@ -296,10 +314,15 @@ export class Engine {
 
   exportData(): Promise<{ json: string }> {
     return this.run((w) => {
+      // iOS 与鸿蒙的目标为仅本设备不透明 token,导出时过滤掉
+      const rules = w.state.rules.map((r) => ({
+        ...r,
+        targets: r.targets.filter((tg) => tg.kind !== 'ios' && tg.kind !== 'harmony'),
+      }))
       const payload = {
         version: 1,
         exportedAt: w.now,
-        rules: w.state.rules,
+        rules,
         sessions: w.state.sessions,
         settings: w.state.settings,
       }
@@ -309,26 +332,35 @@ export class Engine {
 
   importData(json: string): Promise<{ ok: true; rules: number; sessions: number } | Failure> {
     return this.run((w) => {
-      let data: { version?: number; rules?: GuardRule[]; sessions?: Session[]; settings?: Settings }
+      let raw: unknown
       try {
-        data = JSON.parse(json)
+        raw = JSON.parse(json)
       } catch {
         return { ok: false, error: 'invalid_json' } as Failure
       }
-      const rules = data.rules ?? []
-      const sessions = data.sessions ?? []
-      const valid =
-        data.version === 1 &&
-        Array.isArray(rules) &&
-        Array.isArray(sessions) &&
-        rules.every((r) => typeof r?.id === 'string' && Array.isArray(r.targets)) &&
-        sessions.every((s) => typeof s?.id === 'string')
-      if (!valid) return { ok: false, error: 'invalid_json' } as Failure
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        return { ok: false, error: 'invalid_json' } as Failure
+      }
+      const data = raw as { version?: unknown; rules?: unknown; sessions?: unknown; settings?: unknown }
+      const rawRules = data.rules ?? []
+      const rawSessions = data.sessions ?? []
+      if (!Array.isArray(rawRules) || !Array.isArray(rawSessions)) {
+        return { ok: false, error: 'invalid_json' } as Failure
+      }
+      // 旧版本导出的数据里可能带着已移除的冷静期字段和旧的会话状态,先迁移再整批校验
+      const rules = rawRules.map((r) => (typeof r === 'object' && r !== null ? dropLegacyRule(r as GuardRule) : r))
+      const sessions = rawSessions.map((s) => (typeof s === 'object' && s !== null ? migrateSession(s as Session) : s))
+      const settings =
+        data.settings !== undefined && typeof data.settings === 'object' && data.settings !== null
+          ? dropLegacySettings(data.settings as Settings)
+          : data.settings
+      if (!isValidImportPayload({ version: data.version, rules, sessions, settings })) {
+        return { ok: false, error: 'invalid_json' } as Failure
+      }
 
-      // 旧版本导出的数据里可能带着已移除的冷静期字段和旧的会话状态,合并前先清理
-      w.state.rules = mergeRules(w.state.rules, rules.map(dropLegacyRule))
-      w.state.sessions = mergeSessions(w.state.sessions, sessions.map(migrateSession))
-      if (data.settings) w.state.settings = mergeSettings(w.state.settings, dropLegacySettings(data.settings))
+      w.state.rules = mergeRules(w.state.rules, rules as GuardRule[])
+      w.state.sessions = mergeSessions(w.state.sessions, sessions as Session[])
+      if (settings !== undefined) w.state.settings = mergeSettings(w.state.settings, settings as Settings)
       w.dirty = true
       this.reconcileRuntime(w)
       return { ok: true, rules: rules.length, sessions: sessions.length }
@@ -394,6 +426,7 @@ export class Engine {
         })
       }
       delete w.state.runtime[ruleId]
+      w.after.push(() => this.deps.platform.clearNotify(`checkin:${ruleId}`))
       w.dirty = true
     }
   }
@@ -425,11 +458,16 @@ export class Engine {
   }
 
   private queueEffects(w: Work, rule: GuardRule, event: FsmEvent, effects: FsmEffect[]): void {
+    // 询问被回答后,不管是在浮层还是通知上回答的,残留的询问通知都要撤掉
+    if (event.type === 'answer' && !effects.some((e) => e.type === 'rejected')) {
+      w.after.push(() => this.deps.platform.clearNotify(`checkin:${rule.id}`))
+    }
     for (const e of effects) {
       switch (e.type) {
         case 'sessionEnded': {
           w.state.sessions.push(e.session)
           w.dirty = true
+          w.after.push(() => this.deps.platform.clearNotify(`checkin:${rule.id}`))
           // 用户在页面里主动结束(回答完成/放弃、主动结束)时,把标签页带回守门页
           if (event.type === 'answer' || event.type === 'finish') {
             const status = e.session.status

@@ -65,3 +65,29 @@ fun validateRuleDraft(draft: GuardRule, allRules: List<GuardRule>): ValidateResu
 
     return ValidateResult.Ok(draft.copy(name = name, targets = targets, durationOptionsMin = options, defaultDurationMin = defaultDuration))
 }
+
+/**
+ * 校验跨设备导入的整份载荷(规范见 docs/spec/merge.md):
+ * 校验必填字段与数值范围,不做跨规则 target_conflict 拒绝,原样保留非本端目标。
+ */
+fun isValidImportPayload(data: app.focusgate.data.ExportPayload): Boolean {
+    if (data.version != 1) return false
+    for (r in data.rules) {
+        if (r.id.isBlank()) return false
+        if (!r.deleted) {
+            val trimmed = r.name.trim()
+            if (trimmed.isEmpty() || trimmed.codePointCount(0, trimmed.length) > 30) return false
+        }
+        if (r.durationOptionsMin.isEmpty() || !r.durationOptionsMin.all { it in 1..1440 }) return false
+        if (r.defaultDurationMin !in 1..1440) return false
+        if (r.lockoutMin !in 0..1440) return false
+        if (r.checkInIntervalMin !in 1..120) return false
+        if (r.graceLeaveSec !in 0..3600) return false
+        if (r.maxNotDoneCount !in 1..20) return false
+        if (r.targets.any { it.value.isBlank() }) return false
+    }
+    for (s in data.sessions) {
+        if (s.id.isBlank() || s.ruleId.isBlank()) return false
+    }
+    return true
+}

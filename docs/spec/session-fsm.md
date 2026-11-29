@@ -48,6 +48,7 @@ stateDiagram-v2
 - `leave { at }`:用户离开了目标(所有该目标的标签页或界面都已关闭)
 - `return { at }`:用户回到了目标
 - `emergencyUnlock { at, sessionId, targetValue?, targetLabel? }`:紧急解锁
+- `usageDue { at }`:仅托管平台(iOS / 鸿蒙)使用,系统确认当前计时段用量已满
 
 `targetValue` / `targetLabel` 是可选的:调用方告诉状态机“这次是哪个网站/应用触发的”(域名或包名、展示名)。状态机不解释它们,只原样写进新建会话的同名字段,供统计按网站/应用展示。为空串或没带时,会话里**不写**这两个字段(序列化时省略,不要写成 `null` 或空串),这样没有目标信息的旧向量和旧数据保持不变。
 
@@ -162,9 +163,23 @@ stateDiagram-v2
 
 调用方应在每次状态变化后重新计算并重设唤醒。
 
+## 托管平台约定(iOS / 鸿蒙)
+
+托管平台无法实时感知前台切换与离开,由系统托管拦截与用量计时(现有 Chrome / Android 行为不变):
+
+- **不发 `leave` / `return`**:`graceLeaveSec` 不生效,设置界面隐藏。
+- **`deadlineAt` / `nextCheckInAt` 作墙钟兜底**:系统用量回调丢失或延迟时由 `tick`(或平台日程到期回调)补上;离开期间墙钟不暂停,与系统用量取较早者生效。
+- **`usageDue { at }` 处理**:先执行 `settle(rule, at)`。若 settle 之后仍有进行中会话:
+  - **时间控制会话**:会话结束,`status=expired`、`endedAt=at`、`updatedAt=at`;若 `rule.lockoutMin > 0` 则 `lockedUntil = endedAt + lockoutMin * 60000`;清除运行态中的 `session`,效果 `sessionEnded`、`block { reason: expired }`。
+  - **目标会话**:若 `awaitingAnswerSince` 为空,置 `awaitingAnswerSince=at`、`updatedAt=at`,效果 `promptCheckIn`;若已在等待回答中则无变化(幂等)。
+  - **没有进行中会话**(空闲、已锁定或迟到的重复回调):无变化,不产生 `rejected`。
+
+延迟结算说明:若系统只能延迟感知(例如鸿蒙从拦截页 `want` 推断)且 `at >= deadlineAt`,前置 `settle(rule, at)` 会先以 `endedAt = deadlineAt` 结算到期并计算 `lockedUntil`(等价于 `endedAt = min(at, deadlineAt)`),若 `at >= lockedUntil` 还会同步清除锁定,避免用户几小时后返回时被延迟误锁。
+
 ## 离开与返回的判定(平台相关)
 
 - Chrome:没有任何“在使用”的标签页的地址匹配该规则的目标 → `leave`;重新出现 → `return`。标签页“在使用”指:它是所在窗口的当前标签页并且该窗口有焦点(拿不到窗口焦点信息时按有焦点算),或者它正在发声(后台听音乐、看视频)。挂在后台、没有声音的标签页不算,所以切到别的标签页、切到别的窗口或别的应用都等同于离开,与 Android 的“前台才算使用”对齐。切换标签页、窗口焦点、开始或停止发声都要重新判定。
 - Android:目标应用不在前台,或者屏幕熄灭、停在锁屏界面 → `leave`;回到前台且屏幕已解锁 → `return`(没有进行中会话时按 `open` 处理)
+- iOS / 鸿蒙:不发 `leave` / `return`,由系统用量回调或入口参数送入 `usageDue`
 
 状态机不关心如何检测,只处理事件。

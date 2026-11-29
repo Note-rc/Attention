@@ -32,3 +32,34 @@ mergeSettings(local, remote) -> Settings
 ## mergeSettings
 
 取 `pickNewer` 的一份整体替换,`updatedAt` 与 `deviceId` 随之取较新一方。
+
+## 导出过滤
+
+导出 JSON(`version: 1`)时仅包含可同步数据(`rules`、`sessions`、`settings`),不包含本设备 `runtime`:
+
+- 每条规则的 `targets` 过滤掉仅本设备的 `kind: 'ios' | 'harmony'` 目标,不修改本地原数据。
+- 会话状态一律输出当前枚举(`ended` / `expired`),不再输出旧版 `completed` / `abandoned`。
+
+## 导入校验(跨设备)
+
+导入在调用 `merge*` 之前执行整批原子校验:任意必填结构、枚举或值域不合法时拒绝整份导入并返回 `invalid_json`,本地状态保持不变。
+
+**先做旧版本兼容转换,再校验**:
+
+- 忽略未知扩展字段与旧版冷静期字段(`pendingChange`、`cooldownMin`、`pendingCooldown`)。
+- 会话旧状态 `completed` / `abandoned` 统一映射为 `ended`。
+
+**顶层与各实体校验项**:
+
+- **顶层**:JSON 对象,`version === 1`;`rules`、`sessions` 缺省按 `[]`,存在时必须为数组;`settings` 存在时必须为对象。
+- **SyncMeta**:`deviceId` 为字符串,`schemaVersion` 与 `updatedAt` 为有限数字,`deleted` 为布尔值。
+- **规则(`GuardRule`)**:
+  - `id` 非空字符串,`name` 为字符串(未删除规则 `name.trim()` 非空且码点长度 ≤ 30;已删除墓碑规则允许空名),`enabled` 为布尔值。
+  - `mode ∈ {'time', 'goal', 'ask'}`,`strictness ∈ {'none', 'friction', 'relaxed'}`。
+  - 数值均为整数且在范围内:`durationOptionsMin` 非空且每项 ∈ `[1, 1440]`,`defaultDurationMin ∈ [1, 1440]`,`lockoutMin ∈ [0, 1440]`,`checkInIntervalMin ∈ [1, 120]`,`graceLeaveSec ∈ [0, 3600]`,`maxNotDoneCount ∈ [1, 20]`。
+  - `targets` 为数组,每项 `kind ∈ {'web', 'android', 'ios', 'harmony'}`、`value` 为非空字符串、`addedAt` 为有限数字;其他平台目标原样保留,不因本端不生效而拒收。
+  - **不做跨规则 `target_conflict` 拒绝**:不同设备可能把同一目标配进不同 `id` 的规则,导入不能直接复用单机编辑器的 `validateRuleDraft` 拒绝整批文件。若合并后两条规则含相同目标,运行时按确定性优先级/顺序匹配,由用户后续在编辑页整理。
+- **会话(`Session`)**:`id`、`ruleId` 为非空字符串,`mode ∈ {'time', 'goal'}`,`status ∈ {'active', 'ended', 'expired'}`(合并阶段忽略 `active`),`startedAt` 为有限数字,`checkIns` 为数组且每项含有限数字 `at` 与 `answer ∈ {'done', 'notYet', 'giveUp'}`。
+- **设置(`Settings`)**:`notificationsEnabled` 为布尔值,且 `SyncMeta` 类型合法。
+
+合并完成后,各端需立即执行运行态对账:被远端较新记录停用或删除的规则,同步结束其进行中会话并撤销拦截与通知。
