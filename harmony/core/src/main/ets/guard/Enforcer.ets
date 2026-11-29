@@ -1,9 +1,9 @@
-import { AppState } from '../../../core/Index'
+import { AppState } from '../core/Types'
 
 /**
+ * isAvailable: 运行时探测系统能力是否可用(地区、隐私空间、分身、授权状态)
  * sync: 按当前规则与运行态同步系统拦截 / 守护策略,并清理已结束会话的历史策略(防止触达 50 条上限)
  * clear: 清除本应用写下的全部限制与策略
- * isAvailable: 运行时探测系统能力是否可用(地区、隐私空间、分身、授权状态)
  */
 export interface Enforcer {
   isAvailable(): Promise<boolean>

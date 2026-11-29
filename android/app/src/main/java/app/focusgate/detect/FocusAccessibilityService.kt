@@ -2,6 +2,7 @@ package app.focusgate.detect
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.content.res.Configuration
 import android.view.accessibility.AccessibilityEvent
 import app.focusgate.Graph
 import app.focusgate.engine.AppClock
@@ -33,6 +34,12 @@ class FocusAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() = Unit
+
+    /** 旋转、折叠屏开合、显示大小变化后,角标要按新的状态栏高度和挖孔区重新定位 */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        overlay?.onConfigurationChanged()
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
         teardown()

@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "FocusGate 入口模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "FocusGate 主界面"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "FocusGate"
+    },
+    {
+      "name": "btn_new_rule",
+      "value": "新建规则"
+    },
+    {
+      "name": "btn_pick_apps",
+      "value": "选择应用"
+    },
+    {
+      "name": "btn_start_time",
+      "value": "开始 15 分钟"
+    },
+    {
+      "name": "btn_authorize",
+      "value": "授权屏幕使用时间守护"
+    }
+  ]
+}

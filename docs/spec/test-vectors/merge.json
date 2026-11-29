@@ -299,6 +299,187 @@
           "updatedAt": 200
         }
       ]
+    },
+    {
+      "name": "设备本地目标: 远端更新整条替换时保留本地的 ios/harmony 目标,丢弃远端携带的",
+      "local": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:youtube.com",
+            "ios:local-selection",
+            "harmony:local-token"
+          ],
+          "updatedAt": 100,
+          "deviceId": "dev-a"
+        }
+      ],
+      "remote": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:bilibili.com",
+            "android:com.bili.app",
+            "ios:remote-selection"
+          ],
+          "lockoutMin": 60,
+          "updatedAt": 200,
+          "deviceId": "dev-b"
+        }
+      ],
+      "expect": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:bilibili.com",
+            "android:com.bili.app",
+            "ios:local-selection",
+            "harmony:local-token"
+          ],
+          "lockoutMin": 60,
+          "updatedAt": 200,
+          "deviceId": "dev-b"
+        }
+      ]
+    },
+    {
+      "name": "设备本地目标: 时间相同远端按设备标识胜出时同样保留本地的设备本地目标",
+      "local": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:youtube.com",
+            "harmony:local-token"
+          ],
+          "updatedAt": 100,
+          "deviceId": "dev-a"
+        }
+      ],
+      "remote": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:weibo.com"
+          ],
+          "updatedAt": 100,
+          "deviceId": "dev-b"
+        }
+      ],
+      "expect": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:weibo.com",
+            "harmony:local-token"
+          ],
+          "updatedAt": 100,
+          "deviceId": "dev-b"
+        }
+      ]
+    },
+    {
+      "name": "设备本地目标: 本地更新时规则原样保留,不受远端携带的设备本地目标影响",
+      "local": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:youtube.com",
+            "ios:local-selection"
+          ],
+          "updatedAt": 300,
+          "deviceId": "dev-a"
+        }
+      ],
+      "remote": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:weibo.com",
+            "ios:remote-selection"
+          ],
+          "updatedAt": 200,
+          "deviceId": "dev-b"
+        }
+      ],
+      "expect": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:youtube.com",
+            "ios:local-selection"
+          ],
+          "updatedAt": 300,
+          "deviceId": "dev-a"
+        }
+      ]
+    },
+    {
+      "name": "设备本地目标: 远端墓碑胜出时不保留本地的设备本地目标",
+      "local": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:youtube.com",
+            "ios:local-selection"
+          ],
+          "updatedAt": 100,
+          "deviceId": "dev-a"
+        }
+      ],
+      "remote": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:youtube.com"
+          ],
+          "deleted": true,
+          "updatedAt": 200,
+          "deviceId": "dev-b"
+        }
+      ],
+      "expect": [
+        {
+          "id": "r1",
+          "targets": [
+            "web:youtube.com"
+          ],
+          "deleted": true,
+          "updatedAt": 200
+        }
+      ]
+    },
+    {
+      "name": "设备本地目标: 远端新增的规则加入时丢弃其携带的设备本地目标",
+      "local": [
+        {
+          "id": "r1"
+        }
+      ],
+      "remote": [
+        {
+          "id": "r2",
+          "name": "资讯",
+          "targets": [
+            "web:zhihu.com",
+            "harmony:foreign-token",
+            "ios:foreign-selection",
+            "android:com.zhihu.android"
+          ]
+        }
+      ],
+      "expect": [
+        {
+          "id": "r1"
+        },
+        {
+          "id": "r2",
+          "name": "资讯",
+          "targets": [
+            "web:zhihu.com",
+            "android:com.zhihu.android"
+          ]
+        }
+      ]
     }
   ],
   "sessionCases": [

@@ -1,0 +1,17 @@
+{
+  "apiType": "stageMode",
+  "buildOption": {},
+  "targets": [
+    {
+      // soft 产物只用 main 源集
+      "name": "default"
+    },
+    {
+      // guard 产物:在 main 之上叠加 src/guard(受限权限 + 真实的 Screen Time Guard Kit 绑定)
+      "name": "guard"
+    },
+    {
+      "name": "ohosTest"
+    }
+  ]
+}

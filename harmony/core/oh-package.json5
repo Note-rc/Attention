@@ -1,8 +1,12 @@
 {
   "name": "@focusgate/core",
   "version": "0.1.0",
-  "description": "FocusGate 鸿蒙端核心纯逻辑 HAR(FSM / 合并 / 校验)",
+  "description": "FocusGate 鸿蒙端核心纯逻辑 HAR(状态机 / 合并 / 校验 / 守护策略规划与 Enforcer)",
   "main": "Index.ets",
+  "author": "",
   "license": "MIT",
-  "dependencies": {}
+  "dependencies": {},
+  "devDependencies": {
+    "@ohos/hypium": "1.0.19"
+  }
 }

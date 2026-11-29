@@ -1,0 +1,11 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "description": "FocusGate 鸿蒙端入口模块(界面、持久化、Enforcer 装配)",
+  "main": "",
+  "author": "",
+  "license": "",
+  "dependencies": {
+    "@focusgate/core": "file:../core"
+  }
+}

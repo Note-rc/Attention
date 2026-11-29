@@ -22,16 +22,24 @@ class ProtectedPackages(private val context: Context) {
     private var cachedAt = 0L
 
     @Volatile
+    private var cachedTtlMs = CACHE_MS
+
+    @Volatile
     private var imeCached: Set<String>? = null
 
     @Volatile
     private var imeCachedAt = 0L
+
+    /** 输入法缓存的有效期:查询成功为 [CACHE_MS],查询失败只缓存很短时间,尽快重试 */
+    @Volatile
+    private var imeTtlMs = CACHE_MS
 
     init {
         runCatching {
             val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
                     imeCached = null
+                    imeTtlMs = CACHE_MS
                     cachedAt = 0L
                 }
             }
@@ -55,24 +63,30 @@ class ProtectedPackages(private val context: Context) {
     fun inputMethodPackages(): Set<String> {
         val now = System.currentTimeMillis()
         val cur = imeCached
-        if (cur != null && now - imeCachedAt < CACHE_MS) return cur
-        val fresh = try {
+        if (cur != null && now - imeCachedAt < imeTtlMs) return cur
+        val queried = try {
             val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.enabledInputMethodList.map { it.packageName }.toSet()
         } catch (e: Exception) {
-            emptySet()
+            null
         }
+        // 查询失败时沿用上一次成功的结果(没有就先用空集),并且只缓存很短时间,
+        // 否则一次异常会让键盘窗口在整个缓存期内都被误判为“切换了应用”
+        val fresh = queried ?: cur ?: emptySet()
         imeCached = fresh
         imeCachedAt = now
+        imeTtlMs = if (queried != null) CACHE_MS else RETRY_MS
         return fresh
     }
 
     private fun snapshot(): Set<String> {
         val now = System.currentTimeMillis()
-        if (now - cachedAt < CACHE_MS && cached.isNotEmpty()) return cached
+        if (now - cachedAt < cachedTtlMs && cached.isNotEmpty()) return cached
         val result = compute()
         cached = result
         cachedAt = now
+        // 输入法查询失败时整份名单也只短暂缓存,等输入法恢复后尽快补全
+        cachedTtlMs = if (imeTtlMs == CACHE_MS) CACHE_MS else RETRY_MS
         return result
     }
 
@@ -96,6 +110,9 @@ class ProtectedPackages(private val context: Context) {
 
     companion object {
         private const val CACHE_MS = 30_000L
+
+        /** 输入法查询失败后的重试间隔 */
+        private const val RETRY_MS = 2_000L
 
         /** 各厂商里固定存在的系统组件 */
         private val FIXED = setOf(

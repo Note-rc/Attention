@@ -10,7 +10,35 @@ public func pickNewer<T: SyncMeta>(_ a: T, _ b: T) -> T {
     return a.deviceId >= b.deviceId ? a : b
 }
 
+/// 设备本地目标:iOS / 鸿蒙的不透明 token,只在生成它的设备上有意义,不随导出和合并流转
+private func isDeviceLocal(_ target: GuardTarget) -> Bool {
+    target.kind == .ios || target.kind == .harmony
+}
+
+/// 丢弃规则里的设备本地目标
+private func withoutDeviceLocalTargets(_ rule: GuardRule) -> GuardRule {
+    var copy = rule
+    copy.targets = rule.targets.filter { !isDeviceLocal($0) }
+    return copy
+}
+
+/// 远端规则是否胜出:与 pickNewer(local, remote) 选中 remote 等价(完全相同取本地)
+private func remoteWins(local: GuardRule, remote: GuardRule) -> Bool {
+    if local.updatedAt != remote.updatedAt { return remote.updatedAt > local.updatedAt }
+    return remote.deviceId > local.deviceId
+}
+
+/// 远端规则胜出:整条替换,但本地的设备本地目标接在后面保留(远端是墓碑则不保留)
+private func adoptRemoteRule(local: GuardRule, remote: GuardRule) -> GuardRule {
+    var copy = withoutDeviceLocalTargets(remote)
+    if !remote.deleted {
+        copy.targets += local.targets.filter { isDeviceLocal($0) }
+    }
+    return copy
+}
+
 /// 合并规则:按 id 对应,远端更新的整条替换本地,新增的追加在后面
+/// 设备本地目标(ios / harmony)永远以本地为准:远端携带的丢弃,远端胜出整条替换时保留本地的
 public func mergeRules(local: [GuardRule], remote: [GuardRule]) -> [GuardRule] {
     var result = local
     var indexById: [String: Int] = [:]
@@ -19,10 +47,12 @@ public func mergeRules(local: [GuardRule], remote: [GuardRule]) -> [GuardRule] {
     }
     for r in remote {
         if let idx = indexById[r.id] {
-            result[idx] = pickNewer(result[idx], r)
+            if remoteWins(local: result[idx], remote: r) {
+                result[idx] = adoptRemoteRule(local: result[idx], remote: r)
+            }
         } else {
             indexById[r.id] = result.count
-            result.append(r)
+            result.append(withoutDeviceLocalTargets(r))
         }
     }
     return result

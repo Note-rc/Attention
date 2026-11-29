@@ -3,15 +3,19 @@
     "signingConfigs": [],
     "products": [
       {
+        // soft: 不依赖受限 ACL,任意 5.0.0(12) 及以上设备可安装,系统级拦截降级为 SoftEnforcer
         "name": "soft",
         "signingConfig": "default",
         "compatibleSdkVersion": "5.0.0(12)",
         "runtimeOS": "HarmonyOS"
       },
       {
+        // guard: 接入 Screen Time Guard Kit。该 Kit 基础能力自 6.0.0(20) 起提供,
+        // 其中 INCLUSIVE_DURATION_TYPE 自 6.0.2(22) 起提供,所以编译 SDK 与最低兼容版本都按 6.0.2(22) 取值
         "name": "guard",
         "signingConfig": "default",
-        "compatibleSdkVersion": "5.0.0(12)",
+        "compatibleSdkVersion": "6.0.2(22)",
+        "targetSdkVersion": "6.0.2(22)",
         "runtimeOS": "HarmonyOS"
       }
     ],
@@ -23,14 +27,20 @@
   "modules": [
     {
       "name": "core",
-      "srcPath": "./core"
+      "srcPath": "./core",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": ["soft", "guard"]
+        }
+      ]
     },
     {
       "name": "entry",
       "srcPath": "./entry",
       "targets": [
         {
-          "name": "soft",
+          "name": "default",
           "applyToProducts": ["soft"]
         },
         {

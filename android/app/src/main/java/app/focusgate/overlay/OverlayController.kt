@@ -136,6 +136,7 @@ class OverlayController(
 
     private var model: OverlayModel? = null
     private var badgeView: TextView? = null
+    private var badgeParams: WindowManager.LayoutParams? = null
     private var badgeLastWarn: Boolean? = null
     private var badgeLastNight: Boolean? = null
     private var cardView: View? = null
@@ -254,18 +255,39 @@ class OverlayController(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            // 避开右侧的系统图标与刘海/挖孔安全区,竖直方向在状态栏中间
-            x = dp(104) + rightCutoutInset()
-            y = maxOf(0, (statusBarHeight() - dp(BADGE_HEIGHT_DP)) / 2)
             title = "Attention:badge"
         }
+        placeBadge(params)
         try {
             wm.addView(tv, params)
             badgeView = tv
+            badgeParams = params
             badgeLastWarn = false
             badgeLastNight = isNightMode()
         } catch (e: Exception) {
             badgeView = null
+            badgeParams = null
+        }
+    }
+
+    /** 避开右侧的系统图标与刘海/挖孔安全区,竖直方向在状态栏中间 */
+    private fun placeBadge(params: WindowManager.LayoutParams) {
+        params.x = dp(104) + rightCutoutInset()
+        params.y = maxOf(0, (statusBarHeight() - dp(BADGE_HEIGHT_DP)) / 2)
+    }
+
+    /**
+     * 屏幕旋转、折叠屏展开折叠或字体 / 显示大小变化后,状态栏高度和挖孔安全区都会变,
+     * 重新计算角标位置并刷新配色(深浅色模式也可能同时切换)。
+     */
+    fun onConfigurationChanged() {
+        handler.post {
+            val tv = badgeView ?: return@post
+            val params = badgeParams ?: return@post
+            placeBadge(params)
+            runCatching { wm.updateViewLayout(tv, params) }
+            badgeLastWarn = null
+            refreshBadgeText()
         }
     }
 
@@ -294,21 +316,25 @@ class OverlayController(
         BadgeKind.AWAITING -> "" to false
     }
 
-    /** 状态栏高度:API 30+ 优先走 WindowInsets,更低版本退回系统 dimen */
+    /**
+     * 状态栏高度:API 30+ 优先走 WindowInsets,更低版本或读取失败(部分 ROM 在服务上下文里取窗口度量会抛异常或返回 0)
+     * 时退回系统 dimen
+     */
     private fun statusBarHeight(): Int {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val top = wm.currentWindowMetrics.windowInsets
-                .getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+            val top = runCatching {
+                wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+            }.getOrDefault(0)
             if (top > 0) return top
         }
         val id = service.resources.getIdentifier("status_bar_height", "dimen", "android")
         return if (id > 0) service.resources.getDimensionPixelSize(id) else dp(24)
     }
 
-    /** 横屏或右侧挖孔屏下的安全边距(API 30+),其他情况为 0 */
+    /** 横屏或右侧挖孔屏下的安全边距(API 30+),其他情况或读取失败时为 0 */
     private fun rightCutoutInset(): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return 0
-        return wm.currentWindowMetrics.windowInsets.displayCutout?.safeInsetRight ?: 0
+        return runCatching { wm.currentWindowMetrics.windowInsets.displayCutout?.safeInsetRight }.getOrNull() ?: 0
     }
 
     private fun isNightMode(): Boolean =
@@ -317,6 +343,7 @@ class OverlayController(
     private fun removeBadge() {
         badgeView?.let { runCatching { wm.removeView(it) } }
         badgeView = null
+        badgeParams = null
         badgeLastWarn = null
         badgeLastNight = null
     }

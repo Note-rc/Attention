@@ -503,6 +503,30 @@ describe('engine', () => {
         expect((await session())?.deadlineAt).toBe(deadline + 5 * MIN)
       })
 
+      it('离开与返回时通知该规则的标签页刷新浮层,避免角标停留在旧状态', async () => {
+        await addRule()
+        ytTab(1)
+        await env.engine.startTime('r1', 15)
+        env.platform.sent = []
+
+        // 没有状态变化时不发消息
+        await env.engine.tabsChanged()
+        expect(env.platform.sent).toEqual([])
+
+        env.platform.tabs[0].active = false
+        await env.engine.tabsChanged()
+        expect(env.platform.sent).toEqual([{ tabId: 1, message: { type: 'state-changed' } }])
+
+        // 仍在离开状态,再次触发不重复通知
+        env.platform.sent = []
+        await env.engine.tabsChanged()
+        expect(env.platform.sent).toEqual([])
+
+        env.platform.tabs[0].active = true
+        await env.engine.tabsChanged()
+        expect(env.platform.sent).toEqual([{ tabId: 1, message: { type: 'state-changed' } }])
+      })
+
       it('同一窗口里切到别的标签页算离开,切回来算返回', async () => {
         await addRule()
         ytTab(1)

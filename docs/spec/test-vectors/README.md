@@ -7,7 +7,9 @@
 - `fsm.json`:会话状态机(`step` 与 `nextWakeAt`)
 - `fsm-managed.json`:托管平台(iOS / 鸿蒙)会话状态机(`usageDue` 及其延迟结算、幂等边界)
 - `web-target.json`:网站目标的规范化、匹配、优先级解析、重复检测
-- `merge.json`:规则、会话、设置的合并
+- `merge.json`:规则、会话、设置的合并(含“设备本地目标”:`ios` / `harmony` 目标在合并时只保留本机的)
+
+鸿蒙端的 Hypium 单测不直接读这些 JSON,而是读脚本生成的内联副本,改了向量后执行 `python3 harmony/scripts/sync-vectors.py`(`--check` 校验是否同步)。iOS 端用 `swift run FocusCoreVectorRunner` 直接读取。
 
 ## 通用约定
 

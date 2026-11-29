@@ -17,13 +17,25 @@ mergeSettings(local, remote) -> Settings
 
 对 `remote` 里的每条规则 `r`,按 `id` 找本地的 `l`:
 
-- 本地没有:加入。
+- 本地没有:加入(`r.targets` 里的设备本地目标先丢弃,见下)。
 - `pickNewer(l, r)` 是 `l`:保留本地,不变。
-- `pickNewer(l, r)` 是 `r`:整条规则替换为 `r`(包括它的 `updatedAt` 和 `deviceId`,避免同步时来回覆盖)。
+- `pickNewer(l, r)` 是 `r`:整条规则替换为 `r`(包括它的 `updatedAt` 和 `deviceId`,避免同步时来回覆盖),但 `targets` 按“设备本地目标”规则处理。
 
-规则之间不做字段级合并,以较新的一整条为准。
+规则之间不做字段级合并,以较新的一整条为准(设备本地目标除外)。
 
 只在本地存在的规则原样保留。结果顺序:先本地原有顺序,再追加新增的远端规则。
+
+### 设备本地目标
+
+`kind: 'ios' | 'harmony'` 的目标是系统给出的不透明 token,只在生成它的那台设备、那次安装里有意义,导出时已被过滤(见“导出过滤”)。合并时它们**永远以本地为准,从不由远端带入**:
+
+- 远端规则里的 `ios` / `harmony` 目标一律丢弃(符合本规范的导出文件本来就不含它们,这里是对不规范输入的兜底)。
+- 远端规则胜出而整条替换时,结果的 `targets` = `r.targets` 中非设备本地的项(保持原顺序),再接上 `l.targets` 中设备本地的项(保持原顺序)。这样别的设备改了规则后再导回来,本机选好的 token 不会丢。
+- 远端胜出的是墓碑(`deleted: true`)时,不保留本地的设备本地目标,规则已删除,它们不再有用。
+- 本地胜出时规则原样保留,本地的设备本地目标自然保留。
+- `android` / `web` 目标不属于设备本地目标,照常随规则整体替换。
+
+结果的 `updatedAt`、`deviceId` 仍取胜出一方,设备本地目标不参与同步元数据的比较,所以重复导入同一批数据结果不变(幂等)。
 
 ## mergeSessions
 
@@ -37,7 +49,7 @@ mergeSettings(local, remote) -> Settings
 
 导出 JSON(`version: 1`)时仅包含可同步数据(`rules`、`sessions`、`settings`),不包含本设备 `runtime`:
 
-- 每条规则的 `targets` 过滤掉仅本设备的 `kind: 'ios' | 'harmony'` 目标,不修改本地原数据。
+- 每条规则的 `targets` 过滤掉仅本设备的 `kind: 'ios' | 'harmony'` 目标(设备本地目标),不修改本地原数据;导入时本机的设备本地目标由 `mergeRules` 保留。
 - 会话状态一律输出当前枚举(`ended` / `expired`),不再输出旧版 `completed` / `abandoned`。
 
 ## 导入校验(跨设备)

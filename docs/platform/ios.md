@@ -31,8 +31,12 @@ ios/
 
 把 Android / Chrome 侧的 Types、Constants、Fsm、Merge、Targets、Validate、Stats 移植为纯 Swift,再加与 Android 同形的轻量 Engine。
 
-- 测试读取仓库根下 `docs/spec/test-vectors/*.json`(含日后的 `fsm-managed.json`)
-- **不需要 Apple 账号**,命令行 `swift test` 即可
+- 测试读取仓库根下 `docs/spec/test-vectors/*.json`(`fsm.json`、`fsm-managed.json`、`merge.json`)
+- **不需要 Apple 账号**
+- 向量执行器放在不依赖任何测试框架的 `FocusCoreVectors` target(`VectorSuite`),分别被两处调用:
+  - `swift run FocusCoreVectorRunner`:只需要 Command Line Tools(没有 Xcode)就能跑,逐文件打印 PASS / FAIL,有失败时退出码为 1
+  - `swift test`:`FocusCoreTests` 里用 Swift Testing 做的薄封装,需要 Xcode 或完整工具链自带的 Testing / XCTest;只装 Command Line Tools 时无法编译测试 target
+- 合并时 `ios` 目标属于设备本地数据:远端规则胜出整条替换时,保留本机的 `ios` 目标,丢弃远端携带的(见 [merge.md](../spec/merge.md))
 - 接口注释:`参数: 含义`
 
 ## 存储

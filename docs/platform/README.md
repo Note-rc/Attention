@@ -41,17 +41,17 @@ flowchart LR
 
 二者均为**仅本设备**数据,不可跨设备同步或复用。
 
-## 规格待补充(实现前先改)
+## 托管平台约定(已写入规格)
 
-两端实现前,需在共用规格中补「托管平台」约定(现有 Android / Chrome 行为不变):
+下面这些已经落到 [session-fsm.md](../spec/session-fsm.md)(「托管平台约定」)、[merge.md](../spec/merge.md) 与 `fsm-managed.json`,四端实现(Chrome / Android / iOS FocusCore / 鸿蒙 core)已对齐;现有 Android / Chrome 行为不变:
 
 1. **不发 `leave` / `return`**:检测不到前台与离开,`graceLeaveSec` 在这两端不生效,设置里隐藏。
 2. **新增事件 `usageDue { at }`**:系统确认已用满当前计时段。
    - 时间控制会话:等同到期 → `expired` + 按 `lockoutMin` 锁定 + `block{expired}`。当系统只能延迟感知(如鸿蒙经拦截页 `want` 推断)时,`endedAt` 取 `min(at, deadlineAt)` 作为上界,并据此计算 `lockedUntil = endedAt + lockoutMin * 60000`,与 Chrome / Android 对齐,避免用户几小时后返回时被延迟误锁。
    - 目标会话且未在询问中:进入询问 → `promptCheckIn`。
 3. **`deadlineAt` 作墙钟兜底**:系统回调丢失时由 `tick` 或平台日程到期回调补上;与系统用量取较早者生效。离开期间墙钟不暂停,比 Android 更严——写进规格。
-4. **导出 / 导入与校验**:导出过滤仅本设备的 `ios` / `harmony` 目标(Chrome 与 Android 端已对齐);导入仅含其他端目标的规则时标记「不适用本设备」。另需在规格中补充**跨设备导入校验语义**(校验字段类型、`mode` / `strictness` 枚举及数值范围,但不因跨设备合并触发 `target_conflict`),再由各端统一实现。
-5. **新增测试向量** `fsm-managed.json`,专门覆盖 `usageDue`(含 `at > deadlineAt` 延迟结算场景);已有向量不动。
+4. **导出 / 导入与校验**:导出过滤仅本设备的 `ios` / `harmony` 目标;导入校验字段类型、`mode` / `strictness` 枚举及数值范围,但不因跨设备合并触发 `target_conflict`。**设备本地目标在合并时只保留本机的**:远端规则胜出整条替换时,本机已选好的 `ios` / `harmony` token 会保留,远端携带的丢弃(`merge.json` 里“设备本地目标”开头的用例)。
+5. **测试向量** `fsm-managed.json` 覆盖 `usageDue`(含 `at > deadlineAt` 延迟结算场景);已有向量不动。
 
 ## 分阶段交付
 
@@ -60,13 +60,13 @@ flowchart LR
 可并行:
 
 - 规格补充与 `fsm-managed.json`
-- iOS:`FocusCore` + `swift test` 通过全部向量;SwiftUI 配置界面
-- 鸿蒙:`core` HAR + Hypium 通过全部向量;ArkUI 配置界面 + `SoftEnforcer`(不真正拦截)
+- iOS:`FocusCore` 通过全部向量(`swift run FocusCoreVectorRunner`,完整工具链下也可 `swift test`);SwiftUI 配置界面待做
+- 鸿蒙:`core` HAR + Hypium 通过全部向量(宿主机用兼容 shim 跑过);工程骨架、`soft` / `guard` 两个产物、`GuardKitEnforcer` 已写好,ArkUI 目前只有联调用最小页面,**未经 DevEco 编译与真机验证**
 
 ### 第二阶段(账号与权益到位后)
 
 - iOS:完整 Xcode、Family Controls 开发权益、三个扩展、真机验证
-- 鸿蒙:企业开发者 ACL、`guard` 产物、真机验证策略链路
+- 鸿蒙:企业开发者 ACL、`guard` 产物(需要 SDK 6.0.2(22) 及以上)、真机验证策略链路,先确认 [harmony.md](harmony.md) 里“尚未验证的假设”
 
 ### 分发
 
@@ -77,7 +77,7 @@ flowchart LR
 
 | 项 | 现状 / 要求 |
 |--|--|
-| Swift CLI | 可跑 `swift test`(FocusCore) |
+| Swift CLI | 只装 Command Line Tools 时可跑 `swift run FocusCoreVectorRunner`;`swift test` 需要 Xcode 或完整工具链 |
 | 完整 Xcode | 编 App / 扩展、真机调试需要 |
 | Apple 付费开发者 | Family Controls 开发与分发权益需要 |
 | DevEco Studio | 本机已装,可用于鸿蒙工程 |

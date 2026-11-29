@@ -1,0 +1,32 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "FocusGate entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "FocusGate main screen"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "FocusGate"
+    },
+    {
+      "name": "btn_new_rule",
+      "value": "New rule"
+    },
+    {
+      "name": "btn_pick_apps",
+      "value": "Pick apps"
+    },
+    {
+      "name": "btn_start_time",
+      "value": "Start 15 min"
+    },
+    {
+      "name": "btn_authorize",
+      "value": "Authorize Screen Time Guard"
+    }
+  ]
+}

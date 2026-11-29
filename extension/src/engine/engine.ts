@@ -215,13 +215,20 @@ export class Engine {
   tabsChanged(): Promise<void> {
     return this.run(async (w) => {
       const tabs = await this.deps.platform.listTabs()
+      // 离开 / 返回会冻结或顺延倒计时,浮层要立刻重读状态,否则角标会停在旧值直到下一次定时同步
+      const transitioned: GuardRule[] = []
       for (const rule of w.state.rules) {
         const rt = w.state.runtime[rule.id]
         const s = rt?.session
         if (!isActiveRule(rule) || !s || s.status !== 'active') continue
         const present = tabs.some((t) => isTabInUse(t) && this.tabBelongsTo(w, t, rule))
-        if (!present && s.leftAt === undefined) this.stepRule(w, rule, { type: 'leave', at: w.now })
-        else if (present && s.leftAt !== undefined) this.stepRule(w, rule, { type: 'return', at: w.now })
+        if (!present && s.leftAt === undefined) {
+          this.stepRule(w, rule, { type: 'leave', at: w.now })
+          transitioned.push(rule)
+        } else if (present && s.leftAt !== undefined) {
+          this.stepRule(w, rule, { type: 'return', at: w.now })
+          transitioned.push(rule)
+        }
       }
       const inject = tabs.filter((t) => {
         if (!isTabVisible(t)) return false
@@ -230,6 +237,9 @@ export class Engine {
       })
       w.after.push(async () => {
         for (const t of inject) await this.deps.platform.injectOverlay(t.id)
+        for (const rule of transitioned) {
+          for (const t of await this.tabsOfRule(w, rule)) await this.deps.platform.sendToTab(t.id, { type: 'state-changed' })
+        }
       })
     })
   }

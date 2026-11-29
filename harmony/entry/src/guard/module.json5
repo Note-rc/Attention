@@ -1,0 +1,9 @@
+{
+  "module": {
+    "requestPermissions": [
+      {
+        "name": "ohos.permission.MANAGE_SCREEN_TIME_GUARD"
+      }
+    ]
+  }
+}
