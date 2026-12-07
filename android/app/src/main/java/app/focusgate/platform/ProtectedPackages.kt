@@ -18,6 +18,10 @@ class ProtectedPackages(private val context: Context) {
     @Volatile
     private var cached: Set<String> = emptySet()
 
+    /** 桌面(启动器)的包名,是 [cached] 的子集,与它一起刷新 */
+    @Volatile
+    private var homeCached: Set<String> = emptySet()
+
     @Volatile
     private var cachedAt = 0L
 
@@ -59,6 +63,12 @@ class ProtectedPackages(private val context: Context) {
     /** 该包名是否受保护 */
     fun isProtected(packageName: String): Boolean = snapshot().contains(packageName)
 
+    /** 该包名是否是桌面(启动器):回到桌面算“收起”目标应用,切到设置、拨号等其他受保护的应用只算后台 */
+    fun isHome(packageName: String): Boolean {
+        snapshot()
+        return homeCached.contains(packageName)
+    }
+
     /** 输入法的包名,键盘弹出时它的窗口不应被当成“切换了应用”(带缓存并在输入法变更时失效) */
     fun inputMethodPackages(): Set<String> {
         val now = System.currentTimeMillis()
@@ -95,16 +105,18 @@ class ProtectedPackages(private val context: Context) {
         val set = mutableSetOf(context.packageName)
         set += FIXED
 
-        fun addAll(intent: Intent) {
-            try {
-                pm.queryIntentActivities(intent, PackageManager.MATCH_ALL).forEach { set += it.activityInfo.packageName }
-            } catch (e: Exception) {
-                // 查询失败时保留已有的固定名单
-            }
+        fun query(intent: Intent): Set<String> = try {
+            pm.queryIntentActivities(intent, PackageManager.MATCH_ALL).map { it.activityInfo.packageName }.toSet()
+        } catch (e: Exception) {
+            // 查询失败时保留已有的固定名单
+            emptySet()
         }
-        addAll(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
-        addAll(Intent(Intent.ACTION_DIAL))
+        val homes = query(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        set += homes
+        set += query(Intent(Intent.ACTION_DIAL))
         set += inputMethodPackages()
+        // 查询失败时沿用上一次的桌面名单,避免一次异常让“回桌面”被误判成后台
+        homeCached = homes.ifEmpty { homeCached }
         return set
     }
 

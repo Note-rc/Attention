@@ -4,12 +4,12 @@
 
 ```
 step(runtime, rule, event, ctx) -> { runtime, effects }
-nextWakeAt(runtime, rule) -> timestamp | null
+nextWakeAt(runtime, rule, closedGraceMs = null) -> timestamp | null
 ```
 
 - `runtime`:该规则的运行态 `RuleRuntime`
 - `rule`:该规则当前的 `GuardRule`
-- `ctx`:`{ deviceId, tzOffsetMin }`
+- `ctx`:`{ deviceId, tzOffsetMin, closedGraceMs? }`;后者仅 Android 使用,默认为空(走 `graceLeaveSec` 宽限策略),Android 引擎设为 3 分钟,并给 `nextWakeAt` 传入相同的值
 - 不读时钟:时间只来自事件的 `at`;不生成 ID:会话 ID 由事件传入
 
 ## 状态图
@@ -45,7 +45,7 @@ stateDiagram-v2
 - `tick { at }`:定时唤醒,推进时间相关的转移
 - `answer { at, answer }`:回答询问,`answer` 为 `done` / `notYet` / `giveUp`
 - `finish { at, answer }`:用户在目标会话中主动结束(不必等询问),`answer` 为 `done` / `giveUp`
-- `leave { at }`:用户离开了目标(所有该目标的标签页或界面都已关闭)
+- `leave { at, closed? }`:用户离开了目标(所有该目标的标签页或界面都已关闭)。`closed` 仅 Android 使用,默认 false,表示离开的方式是“收起”(回到桌面、熄屏、锁屏)而不是切到别的应用
 - `return { at }`:用户回到了目标
 - `emergencyUnlock { at, sessionId, targetValue?, targetLabel? }`:紧急解锁
 - `usageDue { at }`:仅托管平台(iOS / 鸿蒙)使用,系统确认当前计时段用量已满
@@ -66,7 +66,7 @@ stateDiagram-v2
 
 每个事件处理前先 settle,把截至 `at` 已经发生的时间相关转移补上,按时间顺序产生效果。
 
-设有进行中会话 `s`,`leaveEnd = s.leftAt + rule.graceLeaveSec * 1000`(未离开则为无穷大)。
+设有进行中会话 `s`,`leaveEnd = s.leftAt + rule.graceLeaveSec * 1000`(未离开则为无穷大)。Android 策略(`ctx.closedGraceMs` 不为空)下改为 `leaveEnd = s.closedAt + ctx.closedGraceMs`(`closedAt` 为空,即没被收起,则为无穷大)。
 
 两种模式都只算实际使用的时间:离开期间会话暂停(时间控制不会到期,目标询问不会弹出),回来时顺延(见 return 和 open)。离开超过宽限期才会让会话结束。结束时刻取离开的那一刻 `leftAt`(使用到那时为止),不是 `leaveEnd`,这样统计出来的使用时长里不含宽限期。
 
@@ -133,6 +133,12 @@ stateDiagram-v2
 
 **leave**:先 settle。有进行中会话且 `leftAt` 为空 → 设 `leftAt=at`。否则无变化。
 
+Android 策略(`ctx.closedGraceMs` 不为空)下另外维护 `closedAt`,默认策略不读也不写它:
+
+- 首次离开:`event.closed` 为真则 `closedAt=at`,否则为空
+- 已离开再收到 `leave`:`event.closed` 与 `closedAt` 是否为空不一致时才更新。变为收起 → `closedAt=at`;变回后台 → 清除 `closedAt`,之后再次收起从头计。已经收起时重复上报不刷新起点
+- `return`、会话结束时清除 `closedAt`
+
 **return**:先 settle。有进行中会话且 `leftAt` 不为空 → 回来。设 `away = at - leftAt`:
 
 - 清除 `leftAt`,`awayMs` 累加 `away`(统计用,见下)
@@ -158,7 +164,7 @@ stateDiagram-v2
 - 进行中会话:
   - 时间控制:未离开取 `deadlineAt`;已离开时暂停,不取它
   - 目标:未离开时,`awaitingAnswerSince` 为空取 `nextCheckInAt`,否则取 `awaitingAnswerSince + 120000`;已离开时暂停,不取它们
-  - 已离开:`leftAt + graceLeaveSec * 1000`
+  - 已离开:`leftAt + graceLeaveSec * 1000`;Android 策略下是 `closedAt + closedGraceMs`,没被收起(在后台)时没有这个候选
 - `lockedUntil`(用于锁定期结束后刷新拦截规则)
 
 调用方应在每次状态变化后重新计算并重设唤醒。
@@ -179,7 +185,12 @@ stateDiagram-v2
 ## 离开与返回的判定(平台相关)
 
 - Chrome:没有任何“在使用”的标签页的地址匹配该规则的目标 → `leave`;重新出现 → `return`。标签页“在使用”指:它是所在窗口的当前标签页并且该窗口有焦点(拿不到窗口焦点信息时按有焦点算),或者它正在发声(后台听音乐、看视频)。挂在后台、没有声音的标签页不算,所以切到别的标签页、切到别的窗口或别的应用都等同于离开,与 Android 的“前台才算使用”对齐。切换标签页、窗口焦点、开始或停止发声都要重新判定。
-- Android:目标应用不在前台,或者屏幕熄灭、停在锁屏界面 → `leave`;回到前台且屏幕已解锁 → `return`(没有进行中会话时按 `open` 处理)
+- Android:目标应用不在前台,或者屏幕熄灭、停在锁屏界面 → `leave`;回到前台且屏幕已解锁 → `return`(没有进行中会话时按 `open` 处理)。离开分两种,由引擎按“屏幕状态 + 最近的前台应用”判定,并通过 `leave.closed` 告诉状态机:
+  - **收起**(`closed=true`):屏幕熄灭、停在锁屏界面,或前台是桌面(启动器)。Android 引擎设置 `closedGraceMs=3 分钟`,收起连续满 3 分钟没回来,会话结束(`status=ended`,不进入锁定期,使用时长不含离开的时间),并为它安排唤醒。
+  - **后台**(`closed=false`):前台是别的应用,包括设置、拨号、本应用等其他受保护的应用。只暂停计时,没有结束时刻也不安排唤醒,不论多久回来都保留原会话、目标与剩余时间。后台与收起之间切换时,收起的 3 分钟从最近一次变为收起的时刻重新计。
+  - 回来(`return`)时离开时长记入 `awayMs`。进程重启后 `closedAt` 随运行态恢复,超时的会话在启动结算时结束。
+  - 检测只看前台窗口,无法区分“按 Home 收起”和“在最近任务里划掉关闭”:两者之后前台都是桌面,按收起处理,3 分钟内没回来就结束。
+  - `graceLeaveSec` 仅为跨端导入导出保留,Android 不读,编辑页不显示此选项。时间会话在实际使用满时长后结束,目标会话由用户完成或放弃结束;禁用/删除规则仍结束会话。其余默认状态机策略与共享测试向量保留原来的离开宽限行为。
 - iOS / 鸿蒙:不发 `leave` / `return`,由系统用量回调或入口参数送入 `usageDue`
 
 状态机不关心如何检测,只处理事件。

@@ -203,8 +203,14 @@ def scenario_goal():
     R.check("放弃后会话同样记为自己结束", sessions()[-1]["status"] == "ended")
 
 
+def open_other_app():
+    """切到别的应用(系统设置):受保护但不是桌面,对目标来说只算后台"""
+    shell("am start -a android.settings.SETTINGS")
+    time.sleep(1.5)
+
+
 def scenario_presence():
-    print("\n场景:离开与返回 — 通知栏和输入法不算离开,回桌面超过宽限期结束会话")
+    print("\n场景:离开与返回 — 临时窗口不算离开,回桌面、切到别的应用后保留会话并续计")
     fresh(mode="time", lockout=30, grace=60)
     open_gate()
     tap_text("开始,投入 15 分钟")
@@ -216,19 +222,88 @@ def scenario_presence():
     time.sleep(1)
 
     home()
-    R.check("回桌面记录为离开", runtime()["session"].get("leftAt") is not None)
+    R.check("回桌面记录为离开并开始收起计时", runtime()["session"].get("leftAt") is not None and runtime()["session"].get("closedAt") is not None)
     R.check("离开后角标消失", wait_overlay(lambda o: o.get("badge") is None) is not None)
     launch_target()
-    R.check("宽限期内返回不会重新守门", wait_top("testtarget") and not lib.has_text("要打开"))
-    R.check("返回后清除离开标记并恢复角标", runtime()["session"].get("leftAt") is None and bool(wait_overlay(lambda o: bool(o.get("badge")))))
+    R.check("收起期内返回不会重新守门", wait_top("testtarget") and not lib.has_text("要打开"))
+    R.check("返回后清除离开和收起标记并恢复角标", runtime()["session"].get("leftAt") is None and runtime()["session"].get("closedAt") is None and bool(wait_overlay(lambda o: bool(o.get("badge")))))
 
     home()
+    session_id = runtime()["session"]["id"]
     advance(seconds=61)
     time.sleep(1)
-    R.check("超过宽限期会话结束", runtime() is None and sessions()[-1]["status"] == "ended")
+    R.check("回桌面超过规则里的 60 秒宽限但不满 3 分钟,仍保留同一会话", runtime()["session"]["id"] == session_id and not sessions())
     R.check("没有进入锁定期", not (runtime() or {}).get("lockedUntil"))
     launch_target()
-    R.check("之后再打开重新守门", wait_text("要打开「测试目标」吗?"))
+    R.check("再次打开续计且不重新守门", wait_top("testtarget") and not lib.has_text("要打开"))
+    R.check("返回后会话标识和剩余时间保留", runtime()["session"]["id"] == session_id and bool(wait_overlay(lambda o: bool(o.get("badge")))))
+
+    # 切到别的应用算后台:只暂停,不设结束时刻,待多久都保留
+    open_other_app()
+    R.check("切到别的应用记为离开,但不算收起", runtime()["session"].get("leftAt") is not None and runtime()["session"].get("closedAt") is None)
+    advance(minutes=30)
+    time.sleep(1)
+    R.check("在别的应用里待 30 分钟仍保留同一会话", runtime()["session"]["id"] == session_id and not sessions())
+    launch_target()
+    R.check("从别的应用回来续计且不重新守门", wait_top("testtarget") and not lib.has_text("要打开") and runtime()["session"]["id"] == session_id)
+
+
+def scenario_closed():
+    print("\n场景:收起满 3 分钟结束会话 — 回桌面、息屏;后台期间息屏从息屏时刻算起")
+    fresh(mode="time", lockout=30, grace=1800)
+    open_gate()
+    tap_text("开始,投入 15 分钟")
+    wait_top("testtarget")
+    advance(minutes=2)
+    home()
+    advance(minutes=2)
+    time.sleep(1)
+    R.check("回桌面不满 3 分钟仍保留会话", runtime() is not None and runtime()["session"]["status"] == "active")
+    advance(minutes=1)
+    time.sleep(2)
+    R.check("回桌面满 3 分钟会话结束", runtime() is None and sessions()[-1]["status"] == "ended")
+    R.check("没有进入锁定期,也没有超时记录", not (runtime() or {}).get("lockedUntil") and not [x for x in sessions() if x["status"] == "expired"])
+    R.check("结束的使用时长不含离开的 3 分钟", sessions()[-1]["endedAt"] - sessions()[-1]["startedAt"] < 3 * 60_000)
+    open_gate()
+    R.check("再次打开重新守门", lib.has_text("要打开「测试目标」吗?"))
+
+    # 息屏
+    fresh(mode="time", lockout=30, grace=1800)
+    open_gate()
+    tap_text("开始,投入 15 分钟")
+    wait_top("testtarget")
+    shell("input keyevent KEYCODE_SLEEP")
+    time.sleep(2)
+    R.check("息屏记为收起", runtime()["session"].get("closedAt") is not None)
+    advance(minutes=3)
+    time.sleep(2)
+    R.check("息屏满 3 分钟会话结束", runtime() is None and sessions()[-1]["status"] == "ended")
+    shell("input keyevent KEYCODE_WAKEUP")
+    shell("wm dismiss-keyguard", check=False)
+    time.sleep(2)
+
+    # 先在别的应用(后台)待很久,再息屏:从息屏那一刻起算 3 分钟
+    fresh(mode="time", lockout=30, grace=1800)
+    open_gate()
+    tap_text("开始,投入 15 分钟")
+    wait_top("testtarget")
+    open_other_app()
+    advance(minutes=20)
+    time.sleep(1)
+    r = runtime()
+    R.check("后台待 20 分钟会话仍在,没有收起", r is not None and r["session"].get("closedAt") is None)
+    shell("input keyevent KEYCODE_SLEEP")
+    time.sleep(2)
+    R.check("后台里息屏才开始收起计时", runtime()["session"].get("closedAt") is not None)
+    advance(minutes=2)
+    time.sleep(1)
+    R.check("息屏不满 3 分钟仍保留", runtime() is not None)
+    advance(minutes=1)
+    time.sleep(2)
+    R.check("息屏满 3 分钟会话结束", runtime() is None and sessions()[-1]["status"] == "ended")
+    shell("input keyevent KEYCODE_WAKEUP")
+    shell("wm dismiss-keyguard", check=False)
+    time.sleep(2)
 
 
 def badge_value_minutes(badge):
@@ -265,7 +340,7 @@ def scenario_goalpause():
     fresh(mode="goal", grace=1800)
     start_goal("clean the desk")
     advance(minutes=2)
-    home()
+    open_other_app()
     R.check("切走记为离开", runtime()["session"].get("leftAt") is not None)
     advance(minutes=10)
     time.sleep(1.5)
@@ -288,7 +363,7 @@ def scenario_goalpause():
     shell("input keyevent KEYCODE_SLEEP")
     time.sleep(2)
     R.check("息屏记为离开", runtime()["session"].get("leftAt") is not None)
-    advance(minutes=20)
+    advance(minutes=2)
     time.sleep(1.5)
     R.check("息屏期间不会询问也不会发通知", notification_count() == 0 and runtime()["session"].get("awaitingAnswerSince") is None)
     shell("input keyevent KEYCODE_WAKEUP")
@@ -296,16 +371,18 @@ def scenario_goalpause():
     R.check("亮屏回到目标,会话保留", runtime() is not None and runtime()["session"].get("leftAt") is None)
     R.check("息屏的时间没有被算进去", goal_badge_minutes() in (3, 4), str(goal_badge_minutes()))
 
-    # 离开超过宽限期:会话结束,使用时长不含离开
+    # 回桌面超过规则里的旧宽限秒数、但不满 3 分钟:目标和剩余时间继续保留
     fresh(mode="goal", grace=60)
     start_goal("clean the desk")
     advance(minutes=2)
     home()
-    advance(minutes=3)
+    paused = runtime()["session"]
+    advance(minutes=2)
     time.sleep(1)
-    last = sessions()[-1]
-    R.check("离开超过宽限期会话结束", runtime() is None and last["status"] == "ended")
-    R.check("结束时刻取离开那一刻,不含宽限期", last["endedAt"] == last["leftAt"], str(last))
+    R.check("回桌面超过旧宽限期但不满 3 分钟仍保留目标", runtime()["session"]["id"] == paused["id"] and not sessions())
+    launch_target()
+    R.check("回来继续原目标且不用重新填写", wait_top("testtarget") and runtime()["session"]["goalText"] == "clean the desk")
+    R.check("目标询问从剩余时间继续", goal_badge_minutes() in (2, 3), str(goal_badge_minutes()))
 
 
 def badge_minutes():
@@ -323,8 +400,8 @@ def scenario_pause():
     advance(minutes=5)
     R.check("用了 5 分钟,角标还剩约 10 分钟", badge_minutes() in (9, 10), str(badge_minutes()))
 
-    home()
-    R.check("切到桌面记为离开", runtime()["session"].get("leftAt") is not None)
+    open_other_app()
+    R.check("切到别的应用记为离开", runtime()["session"].get("leftAt") is not None)
     advance(minutes=20)
     time.sleep(1)
     R.check("离开 20 分钟,远超剩余时间,也不会到期", runtime() is not None and runtime()["session"]["status"] == "active")
@@ -346,7 +423,7 @@ def scenario_pause():
     shell("input keyevent KEYCODE_SLEEP")
     time.sleep(2)
     R.check("息屏记为离开", runtime()["session"].get("leftAt") is not None)
-    advance(minutes=25)
+    advance(minutes=2)
     time.sleep(1)
     R.check("息屏期间不会到期", runtime() is not None and runtime()["session"]["status"] == "active")
     shell("input keyevent KEYCODE_WAKEUP")
@@ -365,7 +442,7 @@ def scenario_pause():
         shell("input keyevent KEYCODE_SLEEP")
         time.sleep(2)
         R.check("锁屏记为离开", runtime()["session"].get("leftAt") is not None)
-        advance(minutes=25)
+        advance(minutes=2)
         time.sleep(1)
         R.check("锁屏期间不会到期", runtime() is not None and runtime()["session"]["status"] == "active")
         shell("input keyevent KEYCODE_WAKEUP")
@@ -378,20 +455,21 @@ def scenario_pause():
         advance(minutes=12)
         R.check("用满后才拦截", wait_top("BlockedActivity"))
 
-        # 锁屏超过宽限期:会话结束,解锁后重新守门
+        # 锁屏超过规则里的旧宽限秒数、但不满 3 分钟:保留原会话,解锁续计
         fresh(mode="time", lockout=30, grace=60)
         open_gate()
         tap_text("开始,投入 15 分钟")
         wait_top("testtarget")
+        session_id = runtime()["session"]["id"]
         shell("input keyevent KEYCODE_SLEEP")
         time.sleep(2)
-        advance(minutes=3)
+        advance(minutes=2)
         time.sleep(1)
-        R.check("锁屏超过宽限期会话结束", runtime() is None and sessions()[-1]["status"] == "ended")
+        R.check("锁屏超过旧宽限期但不满 3 分钟仍保留会话", runtime()["session"]["id"] == session_id and not sessions())
         shell("input keyevent KEYCODE_WAKEUP")
         time.sleep(1)
         unlock_pin()
-        R.check("解锁后目标还在前台,重新守门", wait_text("要打开「测试目标」吗?"))
+        R.check("解锁后继续原会话而不是重新守门", wait_top("testtarget") and runtime()["session"]["id"] == session_id)
     finally:
         shell(f"locksettings clear --old {PIN}", check=False)
         shell("input keyevent KEYCODE_WAKEUP")
@@ -636,6 +714,7 @@ SCENARIOS = {
     "presence": scenario_presence,
     "goalpause": scenario_goalpause,
     "pause": scenario_pause,
+    "closed": scenario_closed,
     "sessioncard": scenario_sessioncard,
     "multiapp": scenario_multiapp,
     "restart": scenario_restart,

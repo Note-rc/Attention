@@ -1,5 +1,6 @@
 package app.focusgate.engine
 
+import app.focusgate.core.AWAY_CLOSE_GRACE_MS
 import app.focusgate.core.AllowEffect
 import app.focusgate.core.AnswerEvent
 import app.focusgate.core.BlockEffect
@@ -181,7 +182,11 @@ class Engine(
         }
     }
 
-    /** 按“屏幕是否在用 + 最近的前台应用”同步所有规则的离开 / 返回,并在需要时显示守门页或拦截页 */
+    /**
+     * 按“屏幕是否在用 + 最近的前台应用”同步所有规则的离开 / 返回,并在需要时显示守门页或拦截页。
+     * 离开分两种:屏幕熄灭、锁屏、回到桌面算“收起”,连续超过 [AWAY_CLOSE_GRACE_MS] 没回来会话就结束;
+     * 切到别的应用只算后台,会话暂停并一直保留。
+     */
     private fun syncPresence(w: Work) {
         val packageName = if (screenPresent) lastForeground else null
         _foreground.value = packageName
@@ -189,15 +194,25 @@ class Engine(
             packageName == null || platform.isProtected(packageName) -> null
             else -> resolveRuleForPackage(w.rules, packageName)
         }
+        // 是否处于“收起”;屏幕亮着但前台还不知道时无法判定,保持原状
+        val latest = lastForeground
+        val closed: Boolean? = when {
+            !screenPresent -> true
+            latest == null -> null
+            else -> platform.isHome(latest)
+        }
 
         for (rule in w.rules.toList()) {
             val s = w.runtime[rule.id]?.session
             if (!isActiveRule(rule) || s == null || s.status != SessionStatus.ACTIVE) continue
             val present = matched?.id == rule.id
-            if (!present && s.leftAt == null) {
-                stepRule(w, rule, LeaveEvent(w.now))
-            } else if (present && s.leftAt != null) {
-                stepRule(w, rule, ReturnEvent(w.now))
+            if (present) {
+                if (s.leftAt != null) stepRule(w, rule, ReturnEvent(w.now))
+            } else if (s.leftAt == null) {
+                stepRule(w, rule, LeaveEvent(w.now, closed = closed == true))
+            } else if (closed != null && closed != (s.closedAt != null)) {
+                // 已经离开:后台与收起之间切换,收起的起点重新计
+                stepRule(w, rule, LeaveEvent(w.now, closed = closed))
             }
         }
 
@@ -396,7 +411,7 @@ class Engine(
     private fun activeRule(w: Work, ruleId: String): GuardRule? =
         w.rules.firstOrNull { it.id == ruleId && isActiveRule(it) }
 
-    private fun ctx(w: Work) = FsmContext(w.deviceId, clock.tzOffsetMin())
+    private fun ctx(w: Work) = FsmContext(w.deviceId, clock.tzOffsetMin(), closedGraceMs = AWAY_CLOSE_GRACE_MS)
 
     /** 规则被禁用、删除或不存在时,结束它的进行中会话并清除运行态 */
     private fun reconcileRuntime(w: Work) {
@@ -408,6 +423,7 @@ class Engine(
                 w.sessions.add(
                     s.copy(
                         awaitingAnswerSince = null,
+                        closedAt = null,
                         status = SessionStatus.ENDED,
                         endedAt = w.now,
                         updatedAt = w.now,
@@ -526,7 +542,7 @@ class Engine(
         for (rule in w.rules) {
             val rt = w.runtime[rule.id]
             if (rt != null && isActiveRule(rule)) {
-                nextWakeAt(rt, rule)?.let { candidates += it }
+                nextWakeAt(rt, rule, closedGraceMs = AWAY_CLOSE_GRACE_MS)?.let { candidates += it }
             }
         }
         val earliest = candidates.minOrNull() ?: return null

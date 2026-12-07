@@ -73,7 +73,7 @@ enum class Strictness {
  * durationOptionsMin: 时间控制可选的时长档位(分钟),最大值即时长上限
  * lockoutMin: 超时后的锁定时长(分钟),0 表示仅拦截当次
  * checkInIntervalMin: 计划目标询问间隔的上限(分钟),守门页只能选不大于它的档位
- * graceLeaveSec: 离开目标后会话保留的宽限秒数;离开期间会话暂停,回来接着算,超过才结束
+ * graceLeaveSec: 跨端兼容的离开宽限秒数;Android 使用 closedGraceMs 策略(收起 3 分钟才结束),不读这个字段
  * maxNotDoneCount: 连续“还没完成”达到多少次后升级提醒
  * strictness: 绕过强度(none 无法绕过 / friction 摩擦解锁 / relaxed 宽松)
  */
@@ -163,6 +163,8 @@ data class CheckInRecord(
  * nextCheckInAt: 下一次询问时间戳
  * awaitingAnswerSince: 已弹出询问、正在等待回答的起始时间戳,未询问时为空
  * leftAt: 用户离开目标的时间戳,在目标内时为空
+ * closedAt: 仅 Android:目标被“收起”(回到桌面、熄屏、锁屏)的起始时间戳;切到别的应用(后台)或在目标内时为空。
+ *   超过 closedGraceMs 没回来,会话结束。结束或返回后清除,不会出现在历史会话里
  * awayMs: 已经回来的离开累计时长(毫秒),统计使用时长时要扣掉;从没离开过为空
  * emergency: 是否为紧急解锁产生的会话
  * targetValue: 触发本次会话的目标标识(应用包名或网站域名),统计里按它展示;旧数据或没带时为空
@@ -183,6 +185,7 @@ data class Session(
     val nextCheckInAt: Long? = null,
     val awaitingAnswerSince: Long? = null,
     val leftAt: Long? = null,
+    val closedAt: Long? = null,
     val awayMs: Long? = null,
     val emergency: Boolean? = null,
     val targetValue: String? = null,
@@ -228,11 +231,15 @@ data class Settings(
 /**
  * deviceId: 当前设备标识,写入新建会话的同步元数据
  * tzOffsetMin: 设备时区相对 UTC 的偏移分钟数(东八区为 480),用于计算本地日
+ * closedGraceMs: 仅 Android 使用。不为空时,离开只暂停会话,不按 graceLeaveSec 结束;
+ *   只有目标被“收起”(LeaveEvent.closed)连续超过这个毫秒数没回来,会话才结束。
+ *   为空时走默认的 graceLeaveSec 策略,共享测试向量验证的就是默认策略
  */
 @Serializable
 data class FsmContext(
     val deviceId: String,
     val tzOffsetMin: Int,
+    val closedGraceMs: Long? = null,
 )
 
 /** at: 事件发生的时间戳(毫秒) */
@@ -301,10 +308,14 @@ data class FinishEvent(
     val answer: FinishAnswer,
 ) : FsmEvent
 
-/** 用户离开目标 */
+/**
+ * 用户离开目标。
+ * closed: 仅 Android(ctx.closedGraceMs 不为空时生效):离开的方式是“收起”(回到桌面、熄屏、锁屏)而不是切到别的应用。
+ *   已经离开的会话再次收到它,只更新“收起”状态:变为收起时记下起点,变回后台时清除起点
+ */
 @Serializable
 @SerialName("leave")
-data class LeaveEvent(override val at: Long) : FsmEvent
+data class LeaveEvent(override val at: Long, val closed: Boolean = false) : FsmEvent
 
 /** 用户回到目标 */
 @Serializable

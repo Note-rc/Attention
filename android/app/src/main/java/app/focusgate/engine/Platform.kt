@@ -36,6 +36,7 @@ object AppClock : Clock {
  * cancelCheckIn: 取消该规则的询问通知
  * overlayAvailable: 浮层当前是否可用(无障碍服务已连接)
  * isProtected: 该包名是否受保护,不能被守门(桌面、设置、拨号、本应用等)
+ * isHome: 该包名是否是桌面(启动器);回到桌面等同于“收起”目标应用,其他受保护的应用只算后台
  */
 interface Platform {
     fun scheduleWake(at: Long?)
@@ -46,4 +47,5 @@ interface Platform {
     fun cancelCheckIn(ruleId: String)
     fun overlayAvailable(): Boolean
     fun isProtected(packageName: String): Boolean
+    fun isHome(packageName: String): Boolean
 }

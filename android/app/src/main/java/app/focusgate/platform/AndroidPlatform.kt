@@ -85,6 +85,8 @@ class AndroidPlatform(
 
     override fun isProtected(packageName: String): Boolean = protectedPackages.isProtected(packageName)
 
+    override fun isHome(packageName: String): Boolean = protectedPackages.isHome(packageName)
+
     fun canPostNotifications(): Boolean =
         android.os.Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import app.focusgate.Graph
 import app.focusgate.R
 import app.focusgate.Str
+import app.focusgate.core.AWAY_CLOSE_GRACE_MIN
 import app.focusgate.core.CHECKIN_OPTIONS_MIN
 import app.focusgate.core.FocusJson
 import app.focusgate.core.GuardRule
@@ -57,7 +58,6 @@ import java.util.UUID
 
 private val DURATION_POOL = listOf(1, 5, 10, 15, 20, 30, 45, 60, 90, 120)
 private val LOCKOUT_POOL = listOf(0, 5, 10, 15, 30, 60, 120, 240)
-private val GRACE_POOL = listOf(0, 15, 30, 60, 120, 300, 600, 1800)
 private val NOT_DONE_POOL = listOf(1, 2, 3, 4, 5, 6, 8, 10)
 
 private fun union(pool: List<Int>, extra: List<Int>): List<Int> = (pool + extra).distinct().sorted()
@@ -260,18 +260,13 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle(stringResource(R.string.editor_keep_session))
-                ChipChoice(
-                    union(GRACE_POOL, listOf(draft.graceLeaveSec)),
-                    draft.graceLeaveSec,
-                    { if (it == 0) Str.get(R.string.editor_end_now) else formatSeconds(it) },
-                    { draft = draft.copy(graceLeaveSec = it) },
-                )
                 val graceHint = stringResource(
                     when (draft.mode) {
                         RuleMode.TIME -> R.string.editor_grace_time
                         RuleMode.GOAL -> R.string.editor_grace_goal
                         RuleMode.ASK -> R.string.editor_grace_ask
                     },
+                    AWAY_CLOSE_GRACE_MIN,
                 )
                 Text(graceHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

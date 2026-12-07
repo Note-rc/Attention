@@ -30,7 +30,14 @@ import org.junit.Before
 import org.junit.Test
 
 private const val APP = "com.example.video"
+/** 桌面:回到它算“收起”目标应用 */
 private const val LAUNCHER = "com.example.launcher"
+
+/** 受保护但不是桌面的应用(设置、拨号等):切到它只算后台 */
+private const val SETTINGS = "com.example.settings"
+
+/** 既不受控也不受保护的别的应用:切到它只算后台 */
+private const val CHAT = "com.example.chat"
 
 class FakeClock(var current: Long = 1_000_000_000_000L) : Clock {
     override fun now(): Long = current
@@ -75,7 +82,9 @@ class FakePlatform : Platform {
 
     override fun overlayAvailable(): Boolean = overlay
 
-    override fun isProtected(packageName: String): Boolean = packageName == LAUNCHER
+    override fun isProtected(packageName: String): Boolean = packageName == LAUNCHER || packageName == SETTINGS
+
+    override fun isHome(packageName: String): Boolean = packageName == LAUNCHER
 
     fun count(prefix: String) = calls.count { it.startsWith(prefix) }
     fun clear() = calls.clear()
@@ -250,8 +259,8 @@ class EngineTest {
         engine.startTime("r1", 5)
         clock.advanceMin(2)
 
-        // 切到别的应用待了 10 分钟,远超 5 分钟时长,但这段时间不算
-        engine.onForeground(LAUNCHER)
+        // 切到别的应用(后台)待了 10 分钟,远超 5 分钟时长,但这段时间不算
+        engine.onForeground(CHAT)
         platform.clear()
         clock.advanceMin(10)
         engine.tick()
@@ -276,59 +285,91 @@ class EngineTest {
     }
 
     @Test
-    fun 离开超过宽限期会话以完成收场_不锁定() = runBlocking {
+    fun 后台一天仍保留会话_返回续计且不重复守门() = runBlocking {
         addRule(RuleMode.TIME) { it.copy(graceLeaveSec = 60) }
         engine.onForeground(APP)
         engine.startTime("r1", 5)
-        engine.onForeground(LAUNCHER)
+        val id = state().runtime["r1"]!!.session!!.id
+        clock.advanceMin(2)
+        engine.onForeground(CHAT)
+        assertNull(state().runtime["r1"]!!.session!!.closedAt)
+        assertNull(platform.wake)
         platform.clear()
-        clock.advanceMin(5)
+        clock.advanceMin(24 * 60)
         engine.tick()
         assertEquals(0, platform.count("blocked"))
-        assertEquals(SessionStatus.ENDED, state().sessions.single().status)
+        assertEquals(id, state().runtime["r1"]?.session?.id)
+        assertTrue(state().sessions.isEmpty())
         assertNull(state().runtime["r1"]?.lockedUntil)
+        engine.onForeground(APP)
+        assertEquals(0, platform.count("gate"))
+        val resumed = state().runtime["r1"]!!.session!!
+        assertEquals(id, resumed.id)
+        assertEquals(clock.current + 3 * MINUTE_MS, resumed.deadlineAt)
+        assertEquals(2 * MINUTE_MS, app.focusgate.core.usedMs(resumed, clock.current))
     }
 
     @Test
     fun 锁屏期间时间暂停_解锁后继续() = runBlocking {
-        addRule(RuleMode.TIME) { it.copy(graceLeaveSec = 1800) }
+        addRule(RuleMode.TIME)
         engine.onForeground(APP)
         engine.startTime("r1", 10)
-        clock.advanceMin(4)
+        clock.advanceMin(9)
 
         engine.onScreen(false)
         assertNull(engine.foreground.value)
         assertNotNull(state().runtime["r1"]?.session?.leftAt)
+        assertNotNull(state().runtime["r1"]?.session?.closedAt)
         platform.clear()
-        clock.advanceMin(20)
+        // 锁了 2 分钟,超过剩下的 1 分钟,但没满 3 分钟,这段时间不算使用,不会到期
+        clock.advanceMin(2)
         engine.tick()
         assertEquals(0, platform.count("blocked"))
         assertNotNull(state().runtime["r1"]?.session)
 
-        // 解锁后目标还在前台:接着用,还剩 6 分钟,不会弹守门页
+        // 解锁后目标还在前台:接着用,还剩 1 分钟,不会弹守门页
         engine.onScreen(true)
         assertEquals(APP, engine.foreground.value)
         assertEquals(0, platform.count("gate"))
         assertEquals(0, platform.count("blocked"))
         val s = state().runtime["r1"]!!.session!!
         assertNull(s.leftAt)
-        assertEquals(clock.current + 6 * MINUTE_MS, s.deadlineAt)
+        assertNull(s.closedAt)
+        assertEquals(clock.current + 1 * MINUTE_MS, s.deadlineAt)
     }
 
     @Test
-    fun 锁屏超过宽限期会话结束_解锁后重新守门() = runBlocking {
-        addRule(RuleMode.TIME) { it.copy(graceLeaveSec = 60) }
+    fun 锁屏满三分钟结束会话_解锁后重新守门() = runBlocking {
+        // 规则里的离开宽限秒数 Android 不读
+        addRule(RuleMode.TIME) { it.copy(graceLeaveSec = 3600) }
         engine.onForeground(APP)
         engine.startTime("r1", 10)
+        clock.advanceMin(2)
         engine.onScreen(false)
-        clock.advanceMin(5)
+        val lockedAt = clock.current
+        assertEquals(lockedAt + 3 * MINUTE_MS, platform.wake)
+
+        clock.advanceSec(179)
         engine.tick()
-        assertNull(state().runtime["r1"]?.session)
-        assertEquals(SessionStatus.ENDED, state().sessions.single().status)
+        assertNotNull(state().runtime["r1"]?.session)
+        assertTrue(state().sessions.isEmpty())
 
         platform.clear()
+        clock.advanceSec(1)
+        engine.tick()
+        assertNull(state().runtime["r1"]?.session)
+        val ended = state().sessions.single()
+        assertEquals(SessionStatus.ENDED, ended.status)
+        assertEquals(lockedAt, ended.endedAt)
+        assertEquals(2 * MINUTE_MS, app.focusgate.core.usedMs(ended, clock.current))
+        assertNull(state().runtime["r1"]?.lockedUntil)
+        assertEquals(0, platform.count("blocked"))
+        assertNull(platform.wake)
+
+        // 解锁后目标在前台,没有会话,重新守门
+        platform.clear()
         engine.onScreen(true)
-        assertEquals(listOf("gate:r1:$APP:-"), platform.calls.filter { it.startsWith("gate") })
+        assertEquals(1, platform.count("gate"))
     }
 
     @Test
@@ -362,59 +403,68 @@ class EngineTest {
 
     @Test
     fun 锁屏期间目标会话不询问_解锁后按剩余时间继续询问() = runBlocking {
-        addRule(RuleMode.GOAL) { it.copy(graceLeaveSec = 3600) }
+        addRule(RuleMode.GOAL)
         engine.onForeground(APP)
         engine.startGoal("r1", "写完周报初稿", 5)
-        clock.advanceMin(2)
+        clock.advanceMin(4)
         engine.onScreen(false)
         platform.clear()
 
-        // 锁屏 10 分钟,远超 5 分钟的询问间隔,但这段时间不算使用时间,不会询问也不会发通知
-        clock.advanceMin(10)
+        // 锁屏 2 分钟,加上之前的 4 分钟超过 5 分钟的询问间隔,但这段时间不算使用时间,不会询问也不会发通知
+        clock.advanceMin(2)
         engine.tick()
         assertEquals(0, platform.count("notify"))
         assertNull(state().runtime["r1"]?.session?.awaitingAnswerSince)
 
-        // 解锁后还剩 3 分钟
+        // 解锁后还剩 1 分钟
         engine.onScreen(true)
         val s = state().runtime["r1"]!!.session!!
         assertNull(s.leftAt)
-        assertEquals(10 * MINUTE_MS, s.awayMs)
-        assertEquals(clock.current + 3 * MINUTE_MS, s.nextCheckInAt)
+        assertEquals(2 * MINUTE_MS, s.awayMs)
+        assertEquals(clock.current + 1 * MINUTE_MS, s.nextCheckInAt)
 
-        clock.advanceMin(3)
+        clock.advanceMin(1)
         engine.tick()
         assertNotNull(state().runtime["r1"]?.session?.awaitingAnswerSince)
     }
 
     @Test
-    fun 切走期间目标会话不询问_超过宽限期按放弃结束_使用时长不含离开() = runBlocking {
+    fun 切走期间目标会话不询问_长时间在后台仍保留目标且使用时长不含离开() = runBlocking {
         addRule(RuleMode.GOAL) { it.copy(graceLeaveSec = 600) }
         engine.onForeground(APP)
         engine.startGoal("r1", "写完周报初稿", 5)
         clock.advanceMin(2)
-        engine.onForeground(LAUNCHER)
+        engine.onForeground(CHAT)
         platform.clear()
         clock.advanceMin(5)
         engine.tick()
         assertEquals(0, platform.count("notify"))
         assertNotNull(state().runtime["r1"]?.session)
 
-        // 回来接着用,又切走超过宽限期
+        val id = state().runtime["r1"]!!.session!!.id
+        // 回来接着用,又在后台待了很久
         engine.onForeground(APP)
         clock.advanceMin(1)
-        engine.onForeground(LAUNCHER)
+        engine.onForeground(CHAT)
         clock.advanceMin(11)
         engine.tick()
-        val ended = state().sessions.single()
-        assertEquals(SessionStatus.ENDED, ended.status)
-        assertEquals(5 * MINUTE_MS, ended.awayMs)
+        val paused = state().runtime["r1"]!!.session!!
+        assertEquals(id, paused.id)
+        assertEquals(5 * MINUTE_MS, paused.awayMs)
+        assertTrue(state().sessions.isEmpty())
         // 实际用了 2 + 1 = 3 分钟
-        assertEquals(3 * MINUTE_MS, app.focusgate.core.usedMs(ended, clock.current))
+        assertEquals(3 * MINUTE_MS, app.focusgate.core.usedMs(paused, clock.current))
+        engine.onForeground(APP)
+        val resumed = state().runtime["r1"]!!.session!!
+        assertEquals(id, resumed.id)
+        assertEquals("写完周报初稿", resumed.goalText)
+        assertEquals(clock.current + 2 * MINUTE_MS, resumed.nextCheckInAt)
+        assertEquals(16 * MINUTE_MS, resumed.awayMs)
+        assertEquals(0, platform.count("gate"))
     }
 
     @Test
-    fun 离开宽限期内返回会话保留_超过宽限期结束() = runBlocking {
+    fun 多次离开后返回仍是同一会话_剩余时间不重置() = runBlocking {
         addRule(RuleMode.TIME) { it.copy(graceLeaveSec = 60) }
         engine.onForeground(APP)
         engine.startTime("r1", 30)
@@ -425,6 +475,7 @@ class EngineTest {
         clock.advanceSec(30)
         engine.onForeground(APP)
         assertNull(state().runtime["r1"]?.session?.leftAt)
+        assertNull(state().runtime["r1"]?.session?.closedAt)
         // 离开的 30 秒不算使用时间
         assertEquals(deadline + 30_000, state().runtime["r1"]?.session?.deadlineAt)
         assertEquals(0, state().sessions.size)
@@ -432,12 +483,205 @@ class EngineTest {
         engine.onForeground(LAUNCHER)
         clock.advanceSec(61)
         engine.tick()
+        assertNotNull(state().runtime["r1"]?.session)
+        assertTrue(state().sessions.isEmpty())
+        engine.onForeground(APP)
+        val resumed = state().runtime["r1"]!!.session!!
+        assertEquals(91_000L, resumed.awayMs)
+        assertEquals(deadline + 91_000, resumed.deadlineAt)
+    }
+
+    @Test
+    fun 旧规则设为立即结束也会续计_后台期间进程重启后会话和剩余时间仍保留() = runBlocking {
+        for (mode in listOf(RuleMode.TIME, RuleMode.GOAL)) {
+            setUp()
+            addRule(mode) { it.copy(graceLeaveSec = 0) }
+            engine.onForeground(APP)
+            if (mode == RuleMode.TIME) engine.startTime("r1", 5) else engine.startGoal("r1", "继续阅读这本书", 5)
+            val id = state().runtime["r1"]!!.session!!.id
+            clock.advanceMin(2)
+            engine.onForeground(CHAT)
+            assertNull(platform.wake)
+            clock.advanceMin(24 * 60)
+            engine = newEngine()
+            engine.start()
+            platform.clear()
+            engine.onForeground(APP)
+            val resumed = state().runtime["r1"]!!.session!!
+            assertEquals(id, resumed.id)
+            assertEquals(0, platform.count("gate"))
+            assertEquals(2 * MINUTE_MS, app.focusgate.core.usedMs(resumed, clock.current))
+            val due = if (mode == RuleMode.TIME) resumed.deadlineAt else resumed.nextCheckInAt
+            assertEquals(clock.current + 3 * MINUTE_MS, due)
+            assertTrue(state().sessions.isEmpty())
+        }
+    }
+
+    @Test
+    fun 回到桌面满三分钟结束会话_使用时长不含收起期间() = runBlocking {
+        for (mode in listOf(RuleMode.TIME, RuleMode.GOAL)) {
+            setUp()
+            addRule(mode) { it.copy(graceLeaveSec = 3600) }
+            engine.onForeground(APP)
+            if (mode == RuleMode.TIME) engine.startTime("r1", 10) else engine.startGoal("r1", "继续阅读这本书", 5)
+            clock.advanceMin(2)
+            engine.onForeground(LAUNCHER)
+            val closedAt = clock.current
+            assertEquals(closedAt, state().runtime["r1"]!!.session!!.closedAt)
+            assertEquals(closedAt + 3 * MINUTE_MS, platform.wake)
+            platform.clear()
+
+            clock.advanceSec(179)
+            engine.tick()
+            assertNotNull(state().runtime["r1"]?.session)
+            assertTrue(state().sessions.isEmpty())
+
+            clock.advanceSec(1)
+            engine.tick()
+            assertNull(state().runtime["r1"]?.session)
+            val ended = state().sessions.single()
+            assertEquals(SessionStatus.ENDED, ended.status)
+            assertEquals(closedAt, ended.endedAt)
+            assertNull(ended.closedAt)
+            assertEquals(2 * MINUTE_MS, app.focusgate.core.usedMs(ended, clock.current))
+            // 不是用完,不进入锁定期,也没有拦截页和守门页
+            assertNull(state().runtime["r1"]?.lockedUntil)
+            assertEquals(0, platform.count("blocked"))
+            assertEquals(0, platform.count("gate"))
+            assertNull(platform.wake)
+
+            // 再打开目标要重新守门
+            engine.onForeground(APP)
+            assertEquals(1, platform.count("gate"))
+        }
+    }
+
+    @Test
+    fun 回到桌面不满三分钟回来_仍是同一会话() = runBlocking {
+        addRule(RuleMode.TIME)
+        engine.onForeground(APP)
+        engine.startTime("r1", 10)
+        val id = state().runtime["r1"]!!.session!!.id
+        clock.advanceMin(2)
+        engine.onForeground(LAUNCHER)
+        clock.advanceSec(170)
+        platform.clear()
+        engine.onForeground(APP)
+        val s = state().runtime["r1"]!!.session!!
+        assertEquals(id, s.id)
+        assertNull(s.leftAt)
+        assertNull(s.closedAt)
+        assertEquals(0, platform.count("gate"))
+        assertEquals(clock.current + 8 * MINUTE_MS, s.deadlineAt)
+
+        // 回来后唤醒回到按剩余时间到期
+        assertEquals(s.deadlineAt, platform.wake)
+    }
+
+    @Test
+    fun 超时后的唤醒来晚了_回来时先结束旧会话再守门() = runBlocking {
+        addRule(RuleMode.TIME)
+        engine.onForeground(APP)
+        engine.startTime("r1", 10)
+        val id = state().runtime["r1"]!!.session!!.id
+        engine.onForeground(LAUNCHER)
+        // 系统没有按时唤醒,过了很久才回到目标
+        clock.advanceMin(60)
+        platform.clear()
+        engine.onForeground(APP)
+        assertEquals(SessionStatus.ENDED, state().sessions.single().status)
+        assertEquals(id, state().sessions.single().id)
+        assertEquals(1, platform.count("gate"))
+        assertEquals(0, platform.count("blocked"))
         assertNull(state().runtime["r1"]?.session)
-        val ended = state().sessions.single()
-        assertEquals(SessionStatus.ENDED, ended.status)
-        // 离开的 30 秒记入离开累计,结束时刻取离开那一刻,使用时长不含宽限期
-        assertEquals(30_000L, ended.awayMs)
-        assertEquals(ended.leftAt, ended.endedAt)
+    }
+
+    @Test
+    fun 在收起与后台之间切换_收起的起点重新计() = runBlocking {
+        addRule(RuleMode.TIME)
+        engine.onForeground(APP)
+        engine.startTime("r1", 10)
+        engine.onForeground(LAUNCHER)
+        clock.advanceMin(2)
+
+        // 从桌面打开别的应用:不再是收起,没有结束时刻,在后台待多久都保留
+        engine.onForeground(CHAT)
+        assertNull(state().runtime["r1"]!!.session!!.closedAt)
+        assertNull(platform.wake)
+        clock.advanceMin(30)
+        engine.tick()
+        assertNotNull(state().runtime["r1"]?.session)
+
+        // 又回到桌面:收起的起点重新计
+        engine.onForeground(LAUNCHER)
+        val closedAt = clock.current
+        assertEquals(closedAt, state().runtime["r1"]!!.session!!.closedAt)
+        assertEquals(closedAt + 3 * MINUTE_MS, platform.wake)
+        clock.advanceMin(2)
+        engine.tick()
+        assertNotNull(state().runtime["r1"]?.session)
+        clock.advanceMin(1)
+        engine.tick()
+        assertNull(state().runtime["r1"]?.session)
+        assertEquals(SessionStatus.ENDED, state().sessions.single().status)
+    }
+
+    @Test
+    fun 设置等受保护的应用只算后台_不会因收起结束() = runBlocking {
+        addRule(RuleMode.TIME)
+        engine.onForeground(APP)
+        engine.startTime("r1", 10)
+        engine.onForeground(SETTINGS)
+        assertNotNull(state().runtime["r1"]!!.session!!.leftAt)
+        assertNull(state().runtime["r1"]!!.session!!.closedAt)
+        assertNull(platform.wake)
+        clock.advanceMin(30)
+        engine.tick()
+        assertNotNull(state().runtime["r1"]?.session)
+        assertTrue(state().sessions.isEmpty())
+    }
+
+    @Test
+    fun 后台期间熄屏_从熄屏时刻起满三分钟结束() = runBlocking {
+        addRule(RuleMode.GOAL)
+        engine.onForeground(APP)
+        engine.startGoal("r1", "写完周报初稿", 15)
+        engine.onForeground(CHAT)
+        clock.advanceMin(20)
+        engine.tick()
+        assertNotNull(state().runtime["r1"]?.session)
+
+        // 熄屏才开始计这 3 分钟,之前在后台的 20 分钟不算
+        engine.onScreen(false)
+        val offAt = clock.current
+        assertEquals(offAt, state().runtime["r1"]!!.session!!.closedAt)
+        clock.advanceMin(2)
+        engine.tick()
+        assertNotNull(state().runtime["r1"]?.session)
+        clock.advanceMin(1)
+        engine.tick()
+        assertNull(state().runtime["r1"]?.session)
+        assertEquals(SessionStatus.ENDED, state().sessions.single().status)
+    }
+
+    @Test
+    fun 收起期间进程重启_超时后会话仍会结束() = runBlocking {
+        addRule(RuleMode.TIME)
+        engine.onForeground(APP)
+        engine.startTime("r1", 10)
+        clock.advanceMin(1)
+        engine.onForeground(LAUNCHER)
+        val closedAt = clock.current
+
+        engine = newEngine()
+        engine.start()
+        assertEquals(closedAt + 3 * MINUTE_MS, platform.wake)
+        assertNotNull(state().runtime["r1"]?.session)
+
+        clock.advanceMin(3)
+        engine.tick()
+        assertNull(state().runtime["r1"]?.session)
+        assertEquals(SessionStatus.ENDED, state().sessions.single().status)
     }
 
     @Test

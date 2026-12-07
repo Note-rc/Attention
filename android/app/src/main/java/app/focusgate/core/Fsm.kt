@@ -25,7 +25,7 @@ private fun touch(session: Session, at: Long, ctx: FsmContext): Session =
     session.copy(updatedAt = at, deviceId = ctx.deviceId)
 
 private fun finish(session: Session, status: SessionStatus, endedAt: Long, at: Long, ctx: FsmContext): Session =
-    touch(session.copy(awaitingAnswerSince = null, status = status, endedAt = endedAt), at, ctx)
+    touch(session.copy(awaitingAnswerSince = null, closedAt = null, status = status, endedAt = endedAt), at, ctx)
 
 private fun newSession(
     id: String,
@@ -75,8 +75,20 @@ private fun resume(s: Session, at: Long, ctx: FsmContext): Session {
             awaitingAnswerSince = s.awaitingAnswerSince?.plus(away),
         )
     }
-    return touch(shifted.copy(leftAt = null, awayMs = (s.awayMs ?: 0L) + away), at, ctx)
+    return touch(shifted.copy(leftAt = null, closedAt = null, awayMs = (s.awayMs ?: 0L) + away), at, ctx)
 }
+
+/**
+ * 离开后会话结束的时刻,没有离开时为无穷大。
+ * 默认策略:离开满 graceLeaveSec 就结束;Android 策略(closedGraceMs 不为空):
+ * 只有被“收起”连续满 closedGraceMs 才结束,切到别的应用的后台期间不会结束
+ */
+private fun leaveEndOf(s: Session, graceLeaveSec: Int, closedGraceMs: Long?): Long =
+    if (closedGraceMs != null) {
+        s.closedAt?.plus(closedGraceMs) ?: Long.MAX_VALUE
+    } else {
+        s.leftAt?.plus(graceLeaveSec * 1000L) ?: Long.MAX_VALUE
+    }
 
 /**
  * 会话的实际使用时长(毫秒):扣掉离开的时间。已结束的算到 endedAt,
@@ -96,7 +108,7 @@ private fun settle(runtime: RuleRuntime, rule: GuardRule, at: Long, ctx: FsmCont
     val s = rt.session
 
     if (s != null && s.status == SessionStatus.ACTIVE) {
-        val leaveEnd = s.leftAt?.let { it + rule.graceLeaveSec * 1000L } ?: Long.MAX_VALUE
+        val leaveEnd = leaveEndOf(s, rule.graceLeaveSec, ctx.closedGraceMs)
 
         if (s.mode == SessionMode.TIME) {
             if (s.leftAt != null) {
@@ -253,8 +265,15 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
 
         is LeaveEvent -> {
             val s = rt.session
-            if (s != null && s.status == SessionStatus.ACTIVE && s.leftAt == null) {
-                rt = rt.copy(session = touch(s.copy(leftAt = at), at, ctx))
+            // “收起”只在 Android 策略下记录,默认策略不读它
+            val closed = event.closed && ctx.closedGraceMs != null
+            if (s != null && s.status == SessionStatus.ACTIVE) {
+                if (s.leftAt == null) {
+                    rt = rt.copy(session = touch(s.copy(leftAt = at, closedAt = if (closed) at else null), at, ctx))
+                } else if (ctx.closedGraceMs != null && closed != (s.closedAt != null)) {
+                    // 已经离开:从后台变为收起时记下起点,从收起变回后台时清除,起点从头算
+                    rt = rt.copy(session = touch(s.copy(closedAt = if (closed) at else null), at, ctx))
+                }
             }
             FsmResult(rt, effects)
         }
@@ -299,7 +318,7 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
 }
 
 /** 下一次需要唤醒的时间戳,没有则返回 null */
-fun nextWakeAt(runtime: RuleRuntime, rule: GuardRule): Long? {
+fun nextWakeAt(runtime: RuleRuntime, rule: GuardRule, closedGraceMs: Long? = null): Long? {
     val candidates = mutableListOf<Long>()
     val s = runtime.session
     if (s != null && s.status == SessionStatus.ACTIVE) {
@@ -314,7 +333,11 @@ fun nextWakeAt(runtime: RuleRuntime, rule: GuardRule): Long? {
                 candidates += s.nextCheckInAt
             }
         }
-        s.leftAt?.let { candidates += it + rule.graceLeaveSec * 1000L }
+        // 已离开才有结束时刻;Android 策略下后台(没被收起)期间没有
+        if (s.leftAt != null) {
+            val end = leaveEndOf(s, rule.graceLeaveSec, closedGraceMs)
+            if (end != Long.MAX_VALUE) candidates += end
+        }
     }
     runtime.lockedUntil?.let { candidates += it }
     return candidates.minOrNull()

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.focusgate.Graph
 import app.focusgate.R
+import app.focusgate.core.AWAY_CLOSE_GRACE_MS
 import app.focusgate.core.FinishAnswer
 import app.focusgate.core.GuardRule
 import app.focusgate.core.Session
@@ -50,8 +51,8 @@ fun ActiveSessionCard(
 ) {
     val scope = rememberCoroutineScope()
     val away = session.leftAt != null
-    // 离开后会话在宽限期结束时收场
-    val awayLeftMs = session.leftAt?.let { it + rule.graceLeaveSec * 1000L - now }
+    // 回到桌面或熄屏、锁屏时,离开满 AWAY_CLOSE_GRACE_MS 没回来会话就结束;切到别的应用(后台)没有这个倒计时
+    val closedLeftMs = session.closedAt?.let { maxOf(0L, it + AWAY_CLOSE_GRACE_MS - now) }
 
     fun finish(answer: FinishAnswer, okMessage: String) {
         scope.launch {
@@ -84,8 +85,10 @@ fun ActiveSessionCard(
                 Text(stringResource(R.string.session_remaining), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(formatCountdown(remaining), style = CountdownTextStyle, fontSize = 40.sp, color = MaterialTheme.colorScheme.onSurface)
             }
-            val hint = if (awayLeftMs != null) {
-                stringResource(R.string.session_away_time, rule.name, formatCountdown(awayLeftMs))
+            val hint = if (closedLeftMs != null) {
+                stringResource(R.string.session_closed_time, rule.name, formatCountdown(closedLeftMs))
+            } else if (away) {
+                stringResource(R.string.session_away_time, rule.name)
             } else if (rule.lockoutMin > 0) {
                 stringResource(R.string.session_time_hint_lock, formatMinutes(rule.lockoutMin))
             } else {
@@ -99,9 +102,13 @@ fun ActiveSessionCard(
             }
             val next = session.nextCheckInAt
             val status = when {
-                awayLeftMs != null -> {
+                away -> {
                     val pausedLeft = (next ?: session.leftAt!!) - session.leftAt!!
-                    stringResource(R.string.session_away_goal, rule.name, formatCountdown(pausedLeft), formatCountdown(awayLeftMs))
+                    if (closedLeftMs != null) {
+                        stringResource(R.string.session_closed_goal, rule.name, formatCountdown(pausedLeft), formatCountdown(closedLeftMs))
+                    } else {
+                        stringResource(R.string.session_away_goal, rule.name, formatCountdown(pausedLeft))
+                    }
                 }
                 session.awaitingAnswerSince != null -> stringResource(R.string.session_awaiting)
                 next != null -> stringResource(R.string.session_next_check, formatCountdown(usedMs(session, now)), formatClock(next), formatCountdown(next - now))

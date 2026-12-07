@@ -14,8 +14,15 @@ const val CHECKIN_REPROMPT_MS = 120_000L
 const val ESCALATE_MIN_INTERVAL_MIN = 1
 const val EMERGENCY_UNLOCK_MIN = 5
 
-/** 新规则默认的离开宽限秒数:离开期间会话暂停,超过它没回来才结束 */
+/** 跨端兼容的默认离开宽限秒数;Android 运行时不使用它,改用 [AWAY_CLOSE_GRACE_MS] */
 const val DEFAULT_GRACE_LEAVE_SEC = 600
+
+/**
+ * Android:目标被“收起”(回到桌面、熄屏、锁屏)后会话保留的分钟数,连续超过它没回来,会话就结束。
+ * 切到别的应用只算后台,会话一直保留
+ */
+const val AWAY_CLOSE_GRACE_MIN = 3
+const val AWAY_CLOSE_GRACE_MS = AWAY_CLOSE_GRACE_MIN * MINUTE_MS
 
 /** 各绕过强度每天允许的紧急解锁次数 */
 fun emergencyLimitPerDay(strictness: Strictness): Int = when (strictness) {
