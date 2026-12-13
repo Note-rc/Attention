@@ -903,7 +903,7 @@ describe('engine', () => {
     it('锁屏期间暂停计时(即使窗口仍有焦点),宽限期内唤醒后顺延继续', async () => {
       await addRule({ graceLeaveSec: 1800 })
       ytTab(1)
-      await env.engine.startTime('r1', 10)
+      expect(await env.engine.startTime('r1', 15)).toMatchObject({ ok: true })
       const deadline = (await env.engine.snapshot()).runtime.r1.session?.deadlineAt as number
 
       env.platform.screenLocked = true

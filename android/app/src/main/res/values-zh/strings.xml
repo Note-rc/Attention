@@ -72,7 +72,6 @@
     <string name="gate_time_note">到点会收起,这次不能延长。</string>
     <string name="gate_start_timed">开始,投入 %1$s</string>
     <string name="gate_goal_label">这次来,是为了做什么?</string>
-    <string name="gate_goal_placeholder">例如:回复同事的消息</string>
     <string name="gate_goal_hint">至少 %1$d 个字,写具体一点(%2$d)</string>
     <string name="gate_interval_q">每隔多久,回头看看做完了没有?</string>
     <string name="gate_start">开始</string>
@@ -161,6 +160,8 @@
     <string name="editor_mode_hint_time">打开时选一个时长,时间一到就收起。</string>
     <string name="editor_mode_hint_goal">打开时写下这次要做什么,之后定时回头看一眼完成了没有。</string>
     <string name="editor_mode_hint_ask">每次打开时再选:限定时长,或者带着目标。</string>
+    <string name="editor_max_duration">每次最长</string>
+    <string name="editor_more">更多设置</string>
     <string name="editor_durations">可选时长(最大值就是单次上限)</string>
     <string name="editor_default_sel">默认选中</string>
     <string name="editor_lock_after">时间到后休息</string>
@@ -218,6 +219,8 @@
     <string name="overlay_done">完成了</string>
     <string name="overlay_not_yet">还没</string>
     <string name="overlay_give_up">先放下</string>
+    <string name="overlay_guard_tip">先停一下,再决定接下来怎么用。</string>
+    <string name="overlay_guard_open">查看选项</string>
     <string name="overlay_leave_title">要不要先离开?</string>
     <string name="overlay_leave_tip">已经连续 %1$d 次还没做完。注意力有限,不如先放下,换个时间再来;留下的话,会更频繁地提醒你回头看看。</string>
     <string name="overlay_leave">结束并离开</string>

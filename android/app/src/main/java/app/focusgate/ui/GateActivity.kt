@@ -195,7 +195,6 @@ class GateActivity : ComponentActivity() {
                     value = goal,
                     onValueChange = { goal = it },
                     label = { Text(stringResource(R.string.gate_goal_label)) },
-                    placeholder = { Text(stringResource(R.string.gate_goal_placeholder)) },
                     supportingText = { Text(stringResource(R.string.gate_goal_hint, info.goalMinLength, goalLength)) },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2,

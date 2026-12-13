@@ -72,7 +72,6 @@
     <string name="gate_time_note">It closes when time is up. No extensions.</string>
     <string name="gate_start_timed">Start, spend %1$s</string>
     <string name="gate_goal_label">What are you here to do?</string>
-    <string name="gate_goal_placeholder">e.g. Reply to a coworker\'s message</string>
     <string name="gate_goal_hint">At least %1$d characters, be specific (%2$d)</string>
     <string name="gate_interval_q">How often should we check whether you are done?</string>
     <string name="gate_start">Start</string>
@@ -161,6 +160,8 @@
     <string name="editor_mode_hint_time">Pick a duration when you open it; it closes when time is up.</string>
     <string name="editor_mode_hint_goal">Write down what you came to do; you will be asked from time to time whether it is done.</string>
     <string name="editor_mode_hint_ask">Choose each time you open it: set a time, or bring a goal.</string>
+    <string name="editor_max_duration">Longest per visit</string>
+    <string name="editor_more">More settings</string>
     <string name="editor_durations">Duration options (the largest is the per-session cap)</string>
     <string name="editor_default_sel">Selected by default</string>
     <string name="editor_lock_after">Rest after time is up</string>
@@ -218,6 +219,8 @@
     <string name="overlay_done">Done</string>
     <string name="overlay_not_yet">Not yet</string>
     <string name="overlay_give_up">Set it down</string>
+    <string name="overlay_guard_tip">Pause here before continuing.</string>
+    <string name="overlay_guard_open">Open options</string>
     <string name="overlay_leave_title">Leave for now?</string>
     <string name="overlay_leave_tip">Not done %1$d times in a row. Attention is limited, so consider setting it down and coming back later; if you stay, we will check back more often.</string>
     <string name="overlay_leave">End and leave</string>

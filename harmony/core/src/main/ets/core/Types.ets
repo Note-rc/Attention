@@ -74,6 +74,12 @@ export interface Session extends SyncMeta {
   leftAt?: number
   awayMs?: number
   emergency?: boolean
+  /**
+   * 按使用量计时的额度(分钟),仅鸿蒙端使用:有值表示额度由系统共享时长策略只累计所选应用的前台使用,
+   * 墙钟不会让会话到期,由额度用尽的回调(usageDue)结算;此时 deadlineAt 只是兜底时限(见 USAGE_SESSION_MAX_MS)。
+   * 其他平台的实现读到这个字段会直接忽略。
+   */
+  usageQuotaMin?: number
   checkIns: CheckInRecord[]
   status: SessionStatus
 }
@@ -112,6 +118,8 @@ export interface FsmEvent {
   at: number
   sessionId?: string
   durationMin?: number
+  /** 仅 startTime:时长按使用量计(会话记录 usageQuotaMin,墙钟不结算),由支持共享时长策略的平台设置 */
+  byUsage?: boolean
   goalText?: string
   intervalMin?: number
   answer?: CheckInAnswer

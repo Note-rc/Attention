@@ -27,6 +27,7 @@ private const val TAG = "FocusGateDebug"
  *   ADVANCE [--ei minutes M] [--ei seconds S]   把引擎时钟快进,并立即结算到期事件
  *   TICK                            立即结算到期事件
  *   OVERLAY                         把浮层当前内容(角标文字、卡片、按钮坐标)以 JSON 写到 logcat
+ *   SUPPRESS_GUARD --ei enabled 1|0  模拟系统静默拒绝后台弹页,RESET 时自动恢复
  *
  * 调用方式: adb shell am broadcast -n app.focusgate/app.focusgate.debug.DebugReceiver -a app.focusgate.debug.SEED --es package ...
  */
@@ -65,6 +66,10 @@ class DebugReceiver : BroadcastReceiver() {
             "TICK" -> {
                 Graph.engine.tick()
                 Log.i(TAG, "TICK ok")
+            }
+            "SUPPRESS_GUARD" -> {
+                context.getSharedPreferences("debug", Context.MODE_PRIVATE).edit()
+                    .putBoolean("suppressGuardActivities", intent.getIntExtra("enabled", 0) != 0).apply()
             }
             else -> Log.w(TAG, "未知命令: ${intent.action}")
         }

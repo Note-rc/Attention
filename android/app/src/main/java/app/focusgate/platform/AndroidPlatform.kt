@@ -11,6 +11,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import app.focusgate.Graph
+import app.focusgate.BuildConfig
 import app.focusgate.core.SessionStatus
 import app.focusgate.core.TargetKind
 import app.focusgate.detect.AccessibilityForegroundDetector
@@ -49,7 +50,7 @@ class AndroidPlatform(
             .putExtra(GateActivity.EXTRA_RULE_ID, ruleId)
             .putExtra(GateActivity.EXTRA_PACKAGE, packageName)
             .putExtra(GateActivity.EXTRA_ENDED, ended?.name)
-        startTask(intent)
+        startGuardTask(intent, ruleId, packageName, blocked = false)
     }
 
     override fun launchBlocked(ruleId: String, packageName: String) {
@@ -57,7 +58,7 @@ class AndroidPlatform(
         val intent = Intent(app, BlockedActivity::class.java)
             .putExtra(BlockedActivity.EXTRA_RULE_ID, ruleId)
             .putExtra(BlockedActivity.EXTRA_PACKAGE, packageName)
-        startTask(intent)
+        startGuardTask(intent, ruleId, packageName, blocked = true)
     }
 
     override fun goHome() {
@@ -108,7 +109,17 @@ class AndroidPlatform(
         return true
     }
 
-    /** 以新任务启动页面,盖在目标应用上方 */
+    private fun startGuardTask(intent: Intent, ruleId: String, packageName: String, blocked: Boolean) {
+        // 调试版可以模拟系统静默拒绝后台启动,验证覆盖窗口兜底。正式版始终尝试启动。
+        val suppressed = BuildConfig.DEBUG && app.getSharedPreferences("debug", 0)
+            .getBoolean("suppressGuardActivities", false)
+        if (!suppressed) startTask(intent)
+        main.post {
+            FocusAccessibilityService.instance?.watchGuardLaunch(ruleId, packageName, blocked)
+        }
+    }
+
+    /** startActivity 可能被系统静默拒绝,不能把“没有抛异常”当作页面已经显示。 */
     private fun startTask(intent: Intent) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         main.post {

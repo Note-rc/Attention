@@ -17,16 +17,692 @@
       "value": "New rule"
     },
     {
-      "name": "btn_pick_apps",
-      "value": "Pick apps"
-    },
-    {
-      "name": "btn_start_time",
-      "value": "Start 15 min"
-    },
-    {
       "name": "btn_authorize",
       "value": "Authorize Screen Time Guard"
+    },
+    {
+      "name": "notify_time_up_title",
+      "value": "Time's up"
+    },
+    {
+      "name": "notify_time_up_text",
+      "value": "The selected apps are now blocked. Tap to see the cooldown."
+    },
+    {
+      "name": "notify_checkin_title",
+      "value": "Check your progress"
+    },
+    {
+      "name": "notify_checkin_text",
+      "value": "Is your goal done? Tap to answer."
+    },
+    {
+      "name": "common_cancel",
+      "value": "Cancel"
+    },
+    {
+      "name": "common_save",
+      "value": "Save"
+    },
+    {
+      "name": "common_delete",
+      "value": "Delete"
+    },
+    {
+      "name": "common_back",
+      "value": "Back"
+    },
+    {
+      "name": "common_edit",
+      "value": "Edit"
+    },
+    {
+      "name": "common_ok",
+      "value": "OK"
+    },
+    {
+      "name": "fmt_minutes",
+      "value": "%d min"
+    },
+    {
+      "name": "fmt_hours",
+      "value": "%d h"
+    },
+    {
+      "name": "fmt_hours_minutes",
+      "value": "%d h %d min"
+    },
+    {
+      "name": "fmt_under_minute",
+      "value": "Under 1 min"
+    },
+    {
+      "name": "fmt_times",
+      "value": "%d×"
+    },
+    {
+      "name": "tab_rules",
+      "value": "Rules"
+    },
+    {
+      "name": "tab_stats",
+      "value": "Stats"
+    },
+    {
+      "name": "tab_settings",
+      "value": "Settings"
+    },
+    {
+      "name": "status_active",
+      "value": "Active"
+    },
+    {
+      "name": "status_ended",
+      "value": "Ended by you"
+    },
+    {
+      "name": "status_expired",
+      "value": "Time's up"
+    },
+    {
+      "name": "mode_time",
+      "value": "Set a time"
+    },
+    {
+      "name": "mode_goal",
+      "value": "Bring a goal"
+    },
+    {
+      "name": "mode_ask",
+      "value": "Choose each time"
+    },
+    {
+      "name": "strict_none",
+      "value": "Strict"
+    },
+    {
+      "name": "strict_friction",
+      "value": "Pause first"
+    },
+    {
+      "name": "strict_relaxed",
+      "value": "Relaxed"
+    },
+    {
+      "name": "strict_hint_none",
+      "value": "No early use during a rest"
+    },
+    {
+      "name": "strict_hint_friction",
+      "value": "Once a day, after a short wait and a second confirmation"
+    },
+    {
+      "name": "strict_hint_relaxed",
+      "value": "3 times a day, one tap"
+    },
+    {
+      "name": "rules_auth_banner",
+      "value": "Screen Time Guard needs your permission before the system can restrict the chosen apps."
+    },
+    {
+      "name": "rules_sync_error",
+      "value": "Sync problem: %s"
+    },
+    {
+      "name": "rules_empty_title",
+      "value": "No apps to manage yet"
+    },
+    {
+      "name": "rules_empty_body",
+      "value": "Add the apps that pull you off track. Before each visit, stop and think about where your attention should go."
+    },
+    {
+      "name": "rules_add_first",
+      "value": "Add your first rule"
+    },
+    {
+      "name": "rules_badge_live",
+      "value": "Session active"
+    },
+    {
+      "name": "rules_badge_locked",
+      "value": "Resting"
+    },
+    {
+      "name": "rules_badge_disabled",
+      "value": "Disabled"
+    },
+    {
+      "name": "rules_apps_count",
+      "value": "%d apps chosen"
+    },
+    {
+      "name": "rules_no_apps",
+      "value": "No apps chosen"
+    },
+    {
+      "name": "rules_status_idle",
+      "value": "Waiting to start · chosen apps are restricted"
+    },
+    {
+      "name": "rules_status_idle_soft",
+      "value": "Waiting to start (system restriction is off)"
+    },
+    {
+      "name": "rules_status_idle_empty",
+      "value": "Waiting to start · pick the apps to limit first"
+    },
+    {
+      "name": "rules_status_usage",
+      "value": "Metered · only counts foreground use of the chosen apps"
+    },
+    {
+      "name": "rules_status_wall",
+      "value": "Timing"
+    },
+    {
+      "name": "rules_status_blocked",
+      "value": "Time's up · chosen apps are restricted"
+    },
+    {
+      "name": "rules_status_goal",
+      "value": "Goal session in progress"
+    },
+    {
+      "name": "rules_status_checkin",
+      "value": "Waiting for your answer"
+    },
+    {
+      "name": "rules_status_disabled",
+      "value": "Disabled · restrictions lifted"
+    },
+    {
+      "name": "rules_usage_quota",
+      "value": "Quota %d min"
+    },
+    {
+      "name": "rules_usage_hint",
+      "value": "Pauses when you leave the app; the chosen apps are restricted once the quota is used up. The system does not report the remaining quota."
+    },
+    {
+      "name": "rules_remaining",
+      "value": "Remaining"
+    },
+    {
+      "name": "rules_cooldown_left",
+      "value": "Rest remaining"
+    },
+    {
+      "name": "rules_next_check",
+      "value": "Until next check-in"
+    },
+    {
+      "name": "btn_start",
+      "value": "Start"
+    },
+    {
+      "name": "btn_stop",
+      "value": "Stop and lift restrictions"
+    },
+    {
+      "name": "btn_enable",
+      "value": "Enable"
+    },
+    {
+      "name": "rules_delete_title",
+      "value": "Delete this rule?"
+    },
+    {
+      "name": "rules_delete_body",
+      "value": "Deleting lifts the restriction on the chosen apps right away and ends any session in progress."
+    },
+    {
+      "name": "editor_title_add",
+      "value": "Add rule"
+    },
+    {
+      "name": "editor_title_edit",
+      "value": "Edit rule"
+    },
+    {
+      "name": "editor_name",
+      "value": "Rule name"
+    },
+    {
+      "name": "editor_name_placeholder",
+      "value": "e.g. Short videos"
+    },
+    {
+      "name": "editor_apps",
+      "value": "Apps that pull you off track"
+    },
+    {
+      "name": "editor_pick_apps",
+      "value": "Choose apps"
+    },
+    {
+      "name": "editor_adjust_apps",
+      "value": "Add or adjust apps"
+    },
+    {
+      "name": "editor_apps_locked",
+      "value": "A session is in progress, so the apps cannot be changed now."
+    },
+    {
+      "name": "editor_apps_need_guard",
+      "value": "Authorize Screen Time Guard before choosing apps."
+    },
+    {
+      "name": "editor_mode",
+      "value": "How to pause"
+    },
+    {
+      "name": "editor_mode_hint_time",
+      "value": "Pick a duration when you open it; it closes when time is up."
+    },
+    {
+      "name": "editor_mode_hint_goal",
+      "value": "Write down what you came to do; you will be asked from time to time whether it is done."
+    },
+    {
+      "name": "editor_mode_hint_ask",
+      "value": "Choose each time you open it: set a time, or bring a goal."
+    },
+    {
+      "name": "editor_max_duration",
+      "value": "Longest per visit"
+    },
+    {
+      "name": "editor_more",
+      "value": "More settings"
+    },
+    {
+      "name": "editor_default_name",
+      "value": "Rule %d"
+    },
+    {
+      "name": "editor_durations",
+      "value": "Duration options (the largest is the per-session cap)"
+    },
+    {
+      "name": "editor_default_sel",
+      "value": "Selected by default"
+    },
+    {
+      "name": "editor_lock_after",
+      "value": "Rest after time is up"
+    },
+    {
+      "name": "editor_no_lock",
+      "value": "No rest, just close this once"
+    },
+    {
+      "name": "editor_interval_cap",
+      "value": "Max look-back interval (you can only pick options up to this when opening)"
+    },
+    {
+      "name": "editor_escalate_after",
+      "value": "Suggest setting it down after this many “Not yet” answers in a row"
+    },
+    {
+      "name": "editor_bypass",
+      "value": "How firm the rest is"
+    },
+    {
+      "name": "editor_enabled",
+      "value": "Enable this rule"
+    },
+    {
+      "name": "editor_need_app",
+      "value": "Choose at least one app"
+    },
+    {
+      "name": "err_name_empty",
+      "value": "Please enter a rule name"
+    },
+    {
+      "name": "err_name_too_long",
+      "value": "Rule names can be at most 30 characters"
+    },
+    {
+      "name": "err_duration_options_invalid",
+      "value": "Pick at least one duration option (1 to 1440 minutes)"
+    },
+    {
+      "name": "err_lockout_invalid",
+      "value": "Rest must be between 0 and 1440 minutes"
+    },
+    {
+      "name": "err_interval_invalid",
+      "value": "Look-back interval must be between 1 and 120 minutes"
+    },
+    {
+      "name": "err_grace_invalid",
+      "value": "Away grace period must be between 0 and 3600 seconds"
+    },
+    {
+      "name": "err_max_not_done_invalid",
+      "value": "The “set it down” count must be between 1 and 20"
+    },
+    {
+      "name": "err_target_duplicate",
+      "value": "Duplicate app"
+    },
+    {
+      "name": "err_target_conflict",
+      "value": "This app is already in rule “%s”"
+    },
+    {
+      "name": "err_locked",
+      "value": "It's rest time, so you can't start right now"
+    },
+    {
+      "name": "err_session_active",
+      "value": "A session is already in progress"
+    },
+    {
+      "name": "err_mode_not_allowed",
+      "value": "This rule does not support that option"
+    },
+    {
+      "name": "err_invalid_duration",
+      "value": "That duration is not one of the allowed options"
+    },
+    {
+      "name": "err_goal_too_short",
+      "value": "That goal is a bit vague, please be more specific"
+    },
+    {
+      "name": "err_invalid_interval",
+      "value": "That look-back interval is not one of the allowed options"
+    },
+    {
+      "name": "err_no_prompt",
+      "value": "There is no check-in waiting for an answer"
+    },
+    {
+      "name": "err_no_goal_session",
+      "value": "There is no goal in progress"
+    },
+    {
+      "name": "err_emergency_not_allowed",
+      "value": "This rule does not allow extra time"
+    },
+    {
+      "name": "err_not_locked",
+      "value": "You are not in a rest period right now"
+    },
+    {
+      "name": "err_emergency_limit",
+      "value": "Today's extra time is used up"
+    },
+    {
+      "name": "err_no_rule",
+      "value": "The rule does not exist or is disabled"
+    },
+    {
+      "name": "err_need_app",
+      "value": "Authorize Screen Time Guard and choose apps first"
+    },
+    {
+      "name": "err_unknown",
+      "value": "Operation failed"
+    },
+    {
+      "name": "gate_title",
+      "value": "Open “%s”?"
+    },
+    {
+      "name": "gate_today",
+      "value": "Opened %d× today · %d min"
+    },
+    {
+      "name": "gate_mode_time",
+      "value": "Set a time"
+    },
+    {
+      "name": "gate_mode_goal",
+      "value": "Bring a goal"
+    },
+    {
+      "name": "gate_how_long",
+      "value": "How long are you willing to spend?"
+    },
+    {
+      "name": "gate_time_note",
+      "value": "It closes when time is up. No extensions."
+    },
+    {
+      "name": "gate_usage_note",
+      "value": "Counts foreground use of the chosen apps only; it pauses when you leave."
+    },
+    {
+      "name": "gate_start_timed",
+      "value": "Start, spend %d min"
+    },
+    {
+      "name": "gate_goal_label",
+      "value": "What are you here to do?"
+    },
+    {
+      "name": "gate_goal_hint",
+      "value": "At least %d characters, be specific"
+    },
+    {
+      "name": "gate_interval_q",
+      "value": "How often should we check whether you are done?"
+    },
+    {
+      "name": "gate_start",
+      "value": "Start"
+    },
+    {
+      "name": "gate_leave",
+      "value": "Not now"
+    },
+    {
+      "name": "blocked_title_locked",
+      "value": "Take a breath and let your attention recover"
+    },
+    {
+      "name": "blocked_title_expired",
+      "value": "The time you set is up"
+    },
+    {
+      "name": "blocked_unlock_at",
+      "value": "You can come back after %s"
+    },
+    {
+      "name": "blocked_lock_ended",
+      "value": "The rest is over. To continue, first think about what you want to spend this on."
+    },
+    {
+      "name": "blocked_last",
+      "value": "Last time: %s · %s"
+    },
+    {
+      "name": "blocked_last_goal",
+      "value": "Goal “%s”"
+    },
+    {
+      "name": "blocked_reset",
+      "value": "Choose again"
+    },
+    {
+      "name": "blocked_emergency",
+      "value": "I really need this: 5 more minutes"
+    },
+    {
+      "name": "blocked_emergency_left",
+      "value": "%d left today"
+    },
+    {
+      "name": "blocked_friction_hint",
+      "value": "Is this really worth your attention right now? Take a breath and decide in %d seconds."
+    },
+    {
+      "name": "blocked_confirm_wait",
+      "value": "Confirm 5 more minutes (%d)"
+    },
+    {
+      "name": "blocked_confirm",
+      "value": "Confirm 5 more minutes"
+    },
+    {
+      "name": "blocked_no_bypass",
+      "value": "This rule is strict: no early use during a rest."
+    },
+    {
+      "name": "blocked_leave",
+      "value": "Not now"
+    },
+    {
+      "name": "checkin_title",
+      "value": "Is your goal done?"
+    },
+    {
+      "name": "checkin_goal",
+      "value": "Goal: %s"
+    },
+    {
+      "name": "checkin_tip_streak",
+      "value": "Not done %d times in a row. %d more and we will suggest setting it down."
+    },
+    {
+      "name": "checkin_done",
+      "value": "Done"
+    },
+    {
+      "name": "checkin_not_yet",
+      "value": "Not yet"
+    },
+    {
+      "name": "checkin_give_up",
+      "value": "Set it down"
+    },
+    {
+      "name": "checkin_leave_title",
+      "value": "Leave for now?"
+    },
+    {
+      "name": "checkin_leave_body",
+      "value": "Not done several times in a row. Attention is limited, so consider setting it down and coming back later; if you stay, we will check back more often."
+    },
+    {
+      "name": "checkin_leave",
+      "value": "End and leave"
+    },
+    {
+      "name": "checkin_stay",
+      "value": "Keep going"
+    },
+    {
+      "name": "stats_range_today",
+      "value": "Today"
+    },
+    {
+      "name": "stats_range_7",
+      "value": "Last 7 days"
+    },
+    {
+      "name": "stats_range_30",
+      "value": "Last 30 days"
+    },
+    {
+      "name": "stats_opens",
+      "value": "Visits"
+    },
+    {
+      "name": "stats_total_time",
+      "value": "Time spent"
+    },
+    {
+      "name": "stats_expired",
+      "value": "Hit the limit"
+    },
+    {
+      "name": "stats_daily",
+      "value": "Time spent per day"
+    },
+    {
+      "name": "stats_per_rule",
+      "value": "By rule"
+    },
+    {
+      "name": "stats_recent",
+      "value": "Recent sessions"
+    },
+    {
+      "name": "stats_empty",
+      "value": "You haven't spent attention here in this period."
+    },
+    {
+      "name": "stats_rule_deleted",
+      "value": "(deleted)"
+    },
+    {
+      "name": "settings_guard_title",
+      "value": "System guard"
+    },
+    {
+      "name": "settings_guard_on",
+      "value": "Authorized: the system restricts the chosen apps."
+    },
+    {
+      "name": "settings_guard_off",
+      "value": "Off: not authorized, or this build has no system guard. Sessions only run inside the app and nothing else is restricted."
+    },
+    {
+      "name": "settings_notify_title",
+      "value": "Notifications"
+    },
+    {
+      "name": "settings_notify_body",
+      "value": "Remind you with a system notification when time is up or a goal check-in is due."
+    },
+    {
+      "name": "settings_notify_denied",
+      "value": "System notification permission is off, so you will not get reminders in the background."
+    },
+    {
+      "name": "settings_notify_request",
+      "value": "Allow notifications"
+    },
+    {
+      "name": "settings_language_title",
+      "value": "Language"
+    },
+    {
+      "name": "settings_language_body",
+      "value": "Follows the system language (中文 / English)."
+    },
+    {
+      "name": "settings_limits_title",
+      "value": "Its limits"
+    },
+    {
+      "name": "settings_limits_body",
+      "value": "· This is a small tool for gathering your attention, not parental control: revoking authorization or uninstalling turns it off. The decision is always yours.\n· The system enforces restrictions at minute precision; it does not report the remaining quota of a metered session, so only the quota is shown.\n· While the app is in the background the system restricts the apps; the extension records the event and tries to send a notification, and the session is settled when you return."
+    },
+    {
+      "name": "settings_dev_title",
+      "value": "Developer"
+    },
+    {
+      "name": "settings_dev_hint",
+      "value": "For on-device verification only; rule settings are not changed."
+    },
+    {
+      "name": "settings_dev_trial",
+      "value": "1-minute metered trial: %s"
+    },
+    {
+      "name": "settings_dev_started",
+      "value": "1-minute usage trial started"
+    },
+    {
+      "name": "settings_dev_lab",
+      "value": "Open lab"
     }
   ]
 }

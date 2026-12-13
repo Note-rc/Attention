@@ -7,7 +7,7 @@ public enum FocusConstants {
     public static let minuteMs: Int64 = 60_000
     public static let dayMs: Int64 = 86_400_000
 
-    public static let goalMinLength = 4
+    public static let goalMinLength = 2
     public static let checkInOptionsMin = [5, 10, 15, 30]
     public static let checkInRepromptMs: Int64 = 120_000
     public static let escalateMinIntervalMin = 1

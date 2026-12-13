@@ -61,12 +61,12 @@ flowchart LR
 
 - 规格补充与 `fsm-managed.json`
 - iOS:`FocusCore` 通过全部向量(`swift run FocusCoreVectorRunner`,完整工具链下也可 `swift test`);SwiftUI 配置界面待做
-- 鸿蒙:`core` HAR + Hypium 通过全部向量(宿主机用兼容 shim 跑过);工程骨架、`soft` / `guard` 两个产物、`GuardKitEnforcer` 已写好,ArkUI 目前只有联调用最小页面,**未经 DevEco 编译与真机验证**
+- 鸿蒙:`core` HAR + Hypium 通过全部向量(宿主机用兼容 shim 跑过);`soft` / `guard` 两个产物、`GuardKitEnforcer`、守护扩展(后台结算 + 通知)、按使用量计时和完整界面(规则 / 统计 / 设置 + 规则编辑 / 守门 / 冷静期 / 询问,中英文)均已用 DevEco 编译,`guard` 已在真机逐项验证;导出 / 导入未做,全屏视频打断与英文界面实机待验证
 
 ### 第二阶段(账号与权益到位后)
 
 - iOS:完整 Xcode、Family Controls 开发权益、三个扩展、真机验证
-- 鸿蒙:企业开发者 ACL、`guard` 产物(需要 SDK 6.0.2(22) 及以上)、真机验证策略链路,先确认 [harmony.md](harmony.md) 里“尚未验证的假设”
+- 鸿蒙:企业开发者 ACL、`guard` 产物(需要 SDK 6.0.2(22) 及以上);策略链路已在调试签名的真机上验证,正式发布前再补 [harmony.md](harmony.md) 里“尚未验证的假设”
 
 ### 分发
 

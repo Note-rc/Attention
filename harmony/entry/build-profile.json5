@@ -7,8 +7,11 @@
       "name": "default"
     },
     {
-      // guard 产物:在 main 之上叠加 src/guard(受限权限 + 真实的 Screen Time Guard Kit 绑定)
-      "name": "guard"
+      // guard 产物:显式选择 src/guard 的真实绑定;权限由根 hvigorfile.ts 按 product 注入
+      "name": "guard",
+      "source": {
+        "sourceRoots": ["./src/guard"]
+      }
     },
     {
       "name": "ohosTest"

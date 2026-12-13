@@ -6,11 +6,13 @@ export const SCHEMA_VERSION: number = 1
 export const MINUTE_MS: number = 60_000
 export const DAY_MS: number = 86_400_000
 
-export const GOAL_MIN_LENGTH: number = 4
+export const GOAL_MIN_LENGTH: number = 2
 export const CHECKIN_OPTIONS_MIN: number[] = [5, 10, 15, 30]
 export const CHECKIN_REPROMPT_MS: number = 120_000
 export const ESCALATE_MIN_INTERVAL_MIN: number = 1
 export const EMERGENCY_UNLOCK_MIN: number = 5
+/** 按使用量计时的会话兜底时限:超过这么久额度仍没用完(期间没打开过所选应用),会话按普通结束处理 */
+export const USAGE_SESSION_MAX_MS: number = DAY_MS
 
 export function emergencyLimitPerDay(strictness: Strictness): number {
   if (strictness === 'none') return 0

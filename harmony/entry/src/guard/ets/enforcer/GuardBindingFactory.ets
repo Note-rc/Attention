@@ -4,11 +4,13 @@ import { BusinessError } from '@kit.BasicServicesKit'
 import { GuardAuthState, GuardBinding, StrategyKind, StrategyPlan } from '@focusgate/core'
 
 // guard 产物里的真实绑定,覆盖 entry/src/main/ets/enforcer/GuardBindingFactory.ets。
-// 需要 ohos.permission.MANAGE_SCREEN_TIME_GUARD(见 entry/src/guard/module.json5)、企业 ACL 与用户授权。
+// 需要 ohos.permission.MANAGE_SCREEN_TIME_GUARD(仅 guard 产物保留)、包含该 ACL 的调试/发布 Profile 与用户授权。
 // 只依赖 @focusgate/core 和系统 Kit,不要用相对路径引用 main 源集的文件。
 
 /** 添加时策略名已存在 */
 const ERR_STRATEGY_NAME_ALREADY_EXIST: number = 1019000005
+/** 参数错误;对 releaseAppsRestriction 来说,常见原因是所选 token 当前根本没有被限制(实测消息: There are no restrictions to be released) */
+const ERR_PARAM_INVALID: number = 401
 /** 策略不存在 */
 const ERR_NONEXISTENT_STRATEGY: number = 1019000006
 /** 策略已经在执行 */
@@ -96,10 +98,37 @@ class KitGuardBinding implements GuardBinding {
     return await appPicker.startAppPicker(context as common.Context, info)
   }
 
-  async setBlockedApps(tokens: string[]): Promise<void> {
-    // 全局覆盖式设置;空数组的黑名单等于不限制任何应用
-    const info: guardService.AppInfo = { appTokens: tokens }
-    await guardService.setAppsRestriction(info, guardService.RestrictionType.BLOCKLIST_TYPE)
+  async setBlockedApps(tokens: string[], managedTokens: string[]): Promise<void> {
+    if (tokens.length > 0) {
+      const info: guardService.AppInfo = { appTokens: tokens }
+      await guardService.setAppsRestriction(info, guardService.RestrictionType.BLOCKLIST_TYPE)
+    }
+    // setAppsRestriction 并不是“用空数组清空”。解除必须调用 releaseAppsRestriction。
+    const released = managedTokens.filter((token: string) => tokens.indexOf(token) < 0)
+    for (let offset = 0; offset < released.length; offset += 100) {
+      await this.releaseTokens(released.slice(offset, offset + 100))
+    }
+  }
+
+  /**
+   * 解除一批 token 的直接限制。其中任何一个本来就没有被限制时系统会整批返回 401,
+   * 这种情况逐个解除并忽略 401:目标状态("没有限制")已经满足,不应让整次同步失败。
+   */
+  private async releaseTokens(tokens: string[]): Promise<void> {
+    try {
+      const info: guardService.AppInfo = { appTokens: tokens }
+      await guardService.releaseAppsRestriction(info, guardService.RestrictionType.BLOCKLIST_TYPE)
+    } catch (err) {
+      if (codeOf(err) !== ERR_PARAM_INVALID) throw err as Error
+      for (const token of tokens) {
+        try {
+          const single: guardService.AppInfo = { appTokens: [token] }
+          await guardService.releaseAppsRestriction(single, guardService.RestrictionType.BLOCKLIST_TYPE)
+        } catch (singleErr) {
+          if (codeOf(singleErr) !== ERR_PARAM_INVALID) throw singleErr as Error
+        }
+      }
+    }
   }
 
   async queryStrategies(): Promise<StrategyPlan[]> {
@@ -116,7 +145,7 @@ class KitGuardBinding implements GuardBinding {
     try {
       await guardService.addGuardStrategy(guard)
     } catch (err) {
-      if (codeOf(err) !== ERR_STRATEGY_NAME_ALREADY_EXIST) throw err
+      if (codeOf(err) !== ERR_STRATEGY_NAME_ALREADY_EXIST) throw err as Error
       // 查询到的现状不完整时同名策略可能仍在,按更新处理
       await guardService.updateGuardStrategy(strategy.name, guard)
     }
@@ -126,7 +155,7 @@ class KitGuardBinding implements GuardBinding {
     try {
       await guardService.removeGuardStrategy(name)
     } catch (err) {
-      if (codeOf(err) !== ERR_NONEXISTENT_STRATEGY) throw err
+      if (codeOf(err) !== ERR_NONEXISTENT_STRATEGY) throw err as Error
     }
   }
 
@@ -134,7 +163,15 @@ class KitGuardBinding implements GuardBinding {
     try {
       await guardService.startGuardStrategy(name)
     } catch (err) {
-      if (codeOf(err) !== ERR_STRATEGY_ALREADY_EXECUTED) throw err
+      if (codeOf(err) !== ERR_STRATEGY_ALREADY_EXECUTED) throw err as Error
+    }
+  }
+
+  async stopStrategy(name: string): Promise<void> {
+    try {
+      await guardService.stopGuardStrategy(name)
+    } catch (err) {
+      if (codeOf(err) !== ERR_NONEXISTENT_STRATEGY) throw err as Error
     }
   }
 }

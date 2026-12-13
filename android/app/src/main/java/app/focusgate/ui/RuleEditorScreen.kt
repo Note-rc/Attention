@@ -53,6 +53,10 @@ import app.focusgate.core.createDefaultRule
 import app.focusgate.data.AppState
 import app.focusgate.engine.AppClock
 import app.focusgate.engine.SaveRuleResult
+import app.focusgate.engine.ValidationError
+import app.focusgate.engine.maxDurationChoices
+import app.focusgate.engine.maxDurationOf
+import app.focusgate.engine.optionsForMax
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -76,7 +80,8 @@ private fun initialDraft(initial: GuardRule?, state: AppState): GuardRule =
     }
 
 /**
- * 规则编辑页:名称、应用、守门方式、各项参数,保存后立即生效。
+ * 规则编辑页,保存后立即生效。默认只露出应用、守门方式和一项主参数(每次最长时长,
+ * 计划目标则是回头看的间隔上限);名称、档位明细、休息、约束力度等收进默认折叠的「更多设置」。
  *
  * initial: 要编辑的规则,新建时为空
  * state: 当前全部状态
@@ -92,6 +97,7 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
     var picking by rememberSaveable { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
 
     if (picking) {
         val owned = state.rules
@@ -122,20 +128,25 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
 
     fun save() {
         if (busy) return
-        if (draft.targets.none { it.kind == TargetKind.ANDROID }) {
+        val firstApp = draft.targets.firstOrNull { it.kind == TargetKind.ANDROID }
+        if (firstApp == null) {
             error = Str.get(R.string.editor_need_app)
             return
         }
+        // 名称收在「更多设置」里,留空就用第一个应用的名字,免得报错却看不到输入框
+        val toSave = if (draft.name.isBlank()) draft.copy(name = (firstApp.label ?: firstApp.value).take(30)) else draft
         busy = true
         error = null
         scope.launch {
-            when (val r = Graph.engine.saveRule(draft)) {
+            when (val r = Graph.engine.saveRule(toSave)) {
                 is SaveRuleResult.Ok -> {
                     notify(Str.get(R.string.common_saved))
                     onClose()
                 }
                 is SaveRuleResult.Fail -> {
                     error = errorText(r.error, r.detail)
+                    // 应用相关的错误在主区域就能改;其余出在折叠项里,自动展开让用户看到
+                    if (r.error != ValidationError.TARGET_DUPLICATE && r.error != ValidationError.TARGET_CONFLICT) expanded = true
                     busy = false
                 }
             }
@@ -153,17 +164,6 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            OutlinedTextField(
-                value = draft.name,
-                onValueChange = { if (it.length <= 30) draft = draft.copy(name = it) },
-                label = { Text(stringResource(R.string.editor_name)) },
-                placeholder = { Text(stringResource(R.string.editor_name_placeholder)) },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp),
-                colors = focusFieldColors(),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionTitle(stringResource(R.string.editor_apps))
                 val apps = draft.targets.filter { it.kind == TargetKind.ANDROID }
@@ -201,42 +201,8 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
                 )
             }
 
-            if (draft.mode != RuleMode.GOAL) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle(stringResource(R.string.editor_durations))
-                    ChipMulti(
-                        options = union(DURATION_POOL, draft.durationOptionsMin),
-                        selected = draft.durationOptionsMin.toSet(),
-                        label = { formatMinutes(it) },
-                        onToggle = { m ->
-                            val has = m in draft.durationOptionsMin
-                            val next = (if (has) draft.durationOptionsMin - m else draft.durationOptionsMin + m).sorted()
-                            // 至少保留一个档位;默认时长被去掉时落到最大档
-                            if (next.isNotEmpty()) {
-                                draft = draft.copy(
-                                    durationOptionsMin = next,
-                                    defaultDurationMin = if (draft.defaultDurationMin in next) draft.defaultDurationMin else next.last(),
-                                )
-                            }
-                        },
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle(stringResource(R.string.editor_default_sel))
-                    ChipChoice(draft.durationOptionsMin.sorted(), draft.defaultDurationMin, { formatMinutes(it) }, { draft = draft.copy(defaultDurationMin = it) })
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle(stringResource(R.string.editor_lock_after))
-                    ChipChoice(
-                        union(LOCKOUT_POOL, listOf(draft.lockoutMin)),
-                        draft.lockoutMin,
-                        { if (it == 0) Str.get(R.string.editor_no_lock) else formatMinutes(it) },
-                        { draft = draft.copy(lockoutMin = it) },
-                    )
-                }
-            }
-
-            if (draft.mode != RuleMode.TIME) {
+            // 主参数只露一项:时间控制 / 每次询问看单次最长,计划目标看回头看的间隔上限
+            if (draft.mode == RuleMode.GOAL) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SectionTitle(stringResource(R.string.editor_interval_cap))
                     ChipChoice(
@@ -246,37 +212,113 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
                         { draft = draft.copy(checkInIntervalMin = it) },
                     )
                 }
+            } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SectionTitle(stringResource(R.string.editor_escalate_after))
+                    SectionTitle(stringResource(R.string.editor_max_duration))
                     ChipChoice(
-                        union(NOT_DONE_POOL, listOf(draft.maxNotDoneCount)),
-                        draft.maxNotDoneCount,
-                        { Str.get(R.string.fmt_times, it) },
-                        { draft = draft.copy(maxNotDoneCount = it) },
+                        maxDurationChoices(draft.durationOptionsMin),
+                        maxDurationOf(draft.durationOptionsMin),
+                        { formatMinutes(it) },
+                        { max ->
+                            val plan = optionsForMax(max, draft.defaultDurationMin)
+                            draft = draft.copy(durationOptionsMin = plan.options, defaultDurationMin = plan.defaultMin)
+                        },
                     )
-                    Text(stringResource(R.string.editor_escalate_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle(stringResource(R.string.editor_keep_session))
-                val graceHint = stringResource(
-                    when (draft.mode) {
-                        RuleMode.TIME -> R.string.editor_grace_time
-                        RuleMode.GOAL -> R.string.editor_grace_goal
-                        RuleMode.ASK -> R.string.editor_grace_ask
-                    },
-                    AWAY_CLOSE_GRACE_MIN,
+            ExpandableSection(stringResource(R.string.editor_more), expanded, { expanded = !expanded }) {
+                OutlinedTextField(
+                    value = draft.name,
+                    onValueChange = { if (it.length <= 30) draft = draft.copy(name = it) },
+                    label = { Text(stringResource(R.string.editor_name)) },
+                    placeholder = { Text(stringResource(R.string.editor_name_placeholder)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = focusFieldColors(),
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Text(graceHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionTitle(stringResource(R.string.editor_bypass))
-                ChipChoice(listOf(Strictness.NONE, Strictness.FRICTION, Strictness.RELAXED), draft.strictness, { strictnessLabel(it) }, { draft = draft.copy(strictness = it) })
-                Text(strictnessHint(draft.strictness), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+                if (draft.mode != RuleMode.GOAL) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle(stringResource(R.string.editor_durations))
+                        ChipMulti(
+                            options = union(DURATION_POOL, draft.durationOptionsMin),
+                            selected = draft.durationOptionsMin.toSet(),
+                            label = { formatMinutes(it) },
+                            onToggle = { m ->
+                                val has = m in draft.durationOptionsMin
+                                val next = (if (has) draft.durationOptionsMin - m else draft.durationOptionsMin + m).sorted()
+                                // 至少保留一个档位;默认时长被去掉时落到最大档
+                                if (next.isNotEmpty()) {
+                                    draft = draft.copy(
+                                        durationOptionsMin = next,
+                                        defaultDurationMin = if (draft.defaultDurationMin in next) draft.defaultDurationMin else next.last(),
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle(stringResource(R.string.editor_default_sel))
+                        ChipChoice(draft.durationOptionsMin.sorted(), draft.defaultDurationMin, { formatMinutes(it) }, { draft = draft.copy(defaultDurationMin = it) })
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle(stringResource(R.string.editor_lock_after))
+                        ChipChoice(
+                            union(LOCKOUT_POOL, listOf(draft.lockoutMin)),
+                            draft.lockoutMin,
+                            { if (it == 0) Str.get(R.string.editor_no_lock) else formatMinutes(it) },
+                            { draft = draft.copy(lockoutMin = it) },
+                        )
+                    }
+                }
 
+                // 计划目标的间隔上限已经在主区域,这里只有每次询问才需要
+                if (draft.mode == RuleMode.ASK) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle(stringResource(R.string.editor_interval_cap))
+                        ChipChoice(
+                            union(CHECKIN_OPTIONS_MIN, listOf(draft.checkInIntervalMin)),
+                            draft.checkInIntervalMin,
+                            { formatMinutes(it) },
+                            { draft = draft.copy(checkInIntervalMin = it) },
+                        )
+                    }
+                }
+
+                if (draft.mode != RuleMode.TIME) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SectionTitle(stringResource(R.string.editor_escalate_after))
+                        ChipChoice(
+                            union(NOT_DONE_POOL, listOf(draft.maxNotDoneCount)),
+                            draft.maxNotDoneCount,
+                            { Str.get(R.string.fmt_times, it) },
+                            { draft = draft.copy(maxNotDoneCount = it) },
+                        )
+                        Text(stringResource(R.string.editor_escalate_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionTitle(stringResource(R.string.editor_keep_session))
+                    val graceHint = stringResource(
+                        when (draft.mode) {
+                            RuleMode.TIME -> R.string.editor_grace_time
+                            RuleMode.GOAL -> R.string.editor_grace_goal
+                            RuleMode.ASK -> R.string.editor_grace_ask
+                        },
+                        AWAY_CLOSE_GRACE_MIN,
+                    )
+                    Text(graceHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionTitle(stringResource(R.string.editor_bypass))
+                    ChipChoice(listOf(Strictness.NONE, Strictness.FRICTION, Strictness.RELAXED), draft.strictness, { strictnessLabel(it) }, { draft = draft.copy(strictness = it) })
+                    Text(strictnessHint(draft.strictness), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
 
         // 底栏固定在屏幕下方,错误提示放在这里,页面再长也能看到

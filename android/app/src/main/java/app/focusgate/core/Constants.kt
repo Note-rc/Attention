@@ -8,7 +8,7 @@ const val SCHEMA_VERSION = 1
 const val MINUTE_MS = 60_000L
 const val DAY_MS = 86_400_000L
 
-const val GOAL_MIN_LENGTH = 4
+const val GOAL_MIN_LENGTH = 2
 val CHECKIN_OPTIONS_MIN = listOf(5, 10, 15, 30)
 const val CHECKIN_REPROMPT_MS = 120_000L
 const val ESCALATE_MIN_INTERVAL_MIN = 1

@@ -1,10 +1,10 @@
 import { AppState } from '../core/Types'
 import { Enforcer } from './Enforcer'
 import { GuardBinding } from './GuardBinding'
-import { GuardPlan, StrategyPlan, STRATEGY_PREFIX, diffStrategies, planGuard } from './GuardPlan'
+import { GuardPlan, StrategyPlan, STRATEGY_PREFIX, diffStrategies, planGuard, harmonyTokensOf } from './GuardPlan'
 
 // 基于 Screen Time Guard Kit 的 Enforcer。规划与操作排序是纯逻辑(planOperations,可在宿主机测试),
-// 这里只负责查询系统现状、按顺序执行操作。需要 ohos.permission.MANAGE_SCREEN_TIME_GUARD(企业 ACL)和用户授权。
+// 这里只负责查询系统现状、按顺序执行操作。需要守护 ACL 和用户授权。
 
 export type GuardOperationType = 'addStrategy' | 'removeStrategy' | 'startStrategy' | 'setBlockedApps'
 
@@ -26,7 +26,7 @@ export interface GuardOperation {
  * 1. 删除定义有变化的旧策略(同名策略不能重复添加,这一步有短暂空档,不可避免)
  * 2. 添加新增和变化的策略
  * 3. 启动全部期望策略(未变化的也确认一次,上次可能在添加后、启动前中断;已在运行视为成功)
- * 4. 设置直接限制(覆盖式,先于清理旧策略,避免会话刚结束时出现空档)
+ * 4. 设置需要的直接限制并显式解除已撤销的限制,先于清理旧策略
  * 5. 删除不再需要的历史策略,防止触达 50 条上限
  * plan: planGuard 得到的期望状态
  * existing: 系统里已有的策略
@@ -54,6 +54,7 @@ export class GuardKitEnforcer implements Enforcer {
   private readonly binding: GuardBinding
   private readonly now: () => number
   private readonly tzOffsetMin: () => number
+  private managedTokens: string[] = []
 
   /**
    * binding: 系统守护能力绑定
@@ -74,14 +75,22 @@ export class GuardKitEnforcer implements Enforcer {
   async sync(state: AppState): Promise<void> {
     const plan = planGuard(state, this.now(), this.tzOffsetMin())
     const existing = await this.binding.queryStrategies()
+    // 包括已暂停、删除及本进程内换掉的目标,确保停止/删除能解除直接限制。
+    for (const rule of state.rules) this.rememberTokens(harmonyTokensOf(rule))
+    for (const strategy of existing) {
+      if (strategy.name.startsWith(STRATEGY_PREFIX)) this.rememberTokens(strategy.tokens)
+    }
     for (const op of planOperations(plan, existing)) {
       await this.execute(op)
     }
   }
 
   async clear(): Promise<void> {
-    await this.binding.setBlockedApps([])
     const existing = await this.binding.queryStrategies()
+    for (const s of existing) {
+      if (s.name.startsWith(STRATEGY_PREFIX)) this.rememberTokens(s.tokens)
+    }
+    await this.binding.setBlockedApps([], this.managedTokens)
     for (const s of existing) {
       if (s.name.startsWith(STRATEGY_PREFIX)) await this.binding.removeStrategy(s.name)
     }
@@ -95,7 +104,13 @@ export class GuardKitEnforcer implements Enforcer {
     } else if (op.type === 'startStrategy' && op.name !== undefined) {
       await this.binding.startStrategy(op.name)
     } else if (op.type === 'setBlockedApps' && op.tokens !== undefined) {
-      await this.binding.setBlockedApps(op.tokens)
+      await this.binding.setBlockedApps(op.tokens, this.managedTokens)
+    }
+  }
+
+  private rememberTokens(tokens: string[]): void {
+    for (const token of tokens) {
+      if (this.managedTokens.indexOf(token) < 0) this.managedTokens.push(token)
     }
   }
 }

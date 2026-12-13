@@ -60,7 +60,8 @@ cat > "$CORE/tsconfig.json" <<JSON
   "baseUrl": ".", "paths": { "@ohos/hypium": ["./hypium-shim.ts"] } },
   "include": ["run.ts", "core/**/*.ts"] }
 JSON
-(cd "$CORE" && "$BIN/tsc" -p tsconfig.json) && echo "core tsc strict OK"
+(cd "$CORE" && "$BIN/tsc" -p tsconfig.json) || { echo "core tsc 失败" >&2; exit 1; }
+echo "core tsc strict OK"
 "$BIN/esbuild" "$CORE/run.ts" --bundle --platform=node --format=cjs \
   --alias:@ohos/hypium="$CORE/hypium-shim.ts" --outfile="$CORE/out.cjs" --log-level=warning
 node "$CORE/out.cjs"
@@ -81,10 +82,18 @@ for VARIANT in soft guard; do
   cat > "$OUT/tsconfig.json" <<'JSON'
 { "compilerOptions": { "strict": true, "noEmit": true, "target": "ES2021", "module": "ESNext", "moduleResolution": "Bundler",
   "lib": ["ES2021"], "skipLibCheck": false, "noImplicitReturns": true, "noUnusedLocals": true, "useUnknownInCatchVariables": false,
-  "types": [], "baseUrl": ".", "paths": { "@focusgate/core": ["./core/Index.ts"] } },
+  "types": [], "baseUrl": ".", "paths": { "@focusgate/core": ["./core/Index.ts"], "entry/ets/*": ["./entry/*"] } },
   "include": ["kit.d.ts", "entry/**/*.ts", "core/Index.ts"] }
 JSON
-  (cd "$OUT" && "$BIN/tsc" -p tsconfig.json) && echo "entry[$VARIANT] tsc strict OK"
+  (cd "$OUT" && "$BIN/tsc" -p tsconfig.json) || { echo "entry[$VARIANT] tsc 失败" >&2; exit 1; }
+  echo "entry[$VARIANT] tsc strict OK"
 done
+
+# 使用真实 guard 绑定 + 可记录操作的 Kit mock,防止把 set([]) 当成解除限制。
+"$BIN/esbuild" "$HERE/guard-binding.test.ts" --bundle --platform=node --format=cjs \
+  --alias:@focusgate/core="$BUILD/entry-guard/core/Index.ts" \
+  --alias:@kit.ScreenTimeGuardKit="$HERE/guard-kit-mock.ts" \
+  --outfile="$BUILD/guard-binding.cjs" --log-level=warning
+node "$BUILD/guard-binding.cjs"
 
 echo "全部通过(仅宿主机自检,未经 DevEco 编译)"

@@ -26,5 +26,9 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, SecondActivity::class.java)) }
         })
         setContentView(layout)
+        layout.addView(Button(this).apply {
+            text = "播放全屏视频"
+            setOnClickListener { startActivity(Intent(this@MainActivity, FullscreenActivity::class.java)) }
+        })
     }
 }

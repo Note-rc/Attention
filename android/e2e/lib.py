@@ -231,7 +231,7 @@ def back():
 
 
 def launch_target():
-    shell(f"am start -n {TARGET}/.MainActivity")
+    shell(f"am start --activity-clear-top -n {TARGET}/.MainActivity")
     time.sleep(1.8)
 
 

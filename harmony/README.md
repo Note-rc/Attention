@@ -10,13 +10,15 @@
 harmony/
   build-profile.json5      # products: soft / guard
   AppScope/                # app.json5、应用图标与名称
-  core/                    # HAR @focusgate/core:状态机 / 合并 / 校验 / 守护策略规划 / Enforcer + Hypium 本地单测
+  core/                    # HAR @focusgate/core:状态机 / 合并 / 校验 / 规则校验 / 统计 / 路由 / 守护策略规划 / inbox / Enforcer + Hypium 本地单测
   entry/                   # UIAbility + ArkUI
-    src/main/              #   soft 与 guard 共用
-    src/guard/             #   仅 guard:受限权限 + 真实 Guard Kit 绑定
+    src/main/              #   soft 与 guard 共用:EntryAbility / AppController / StateStore / InboxStore / Notifier / pages(Navigation + Tabs)
+    src/guard/             #   仅 guard:真实 Guard Kit 绑定与守护扩展(后台结算 + 通知)
   scripts/
     sync-vectors.py        # 同步测试向量副本
     host-check/verify.sh   # 没有 DevEco 时的宿主机自检
+    verify-hap.py          # 检查 HAP 的权限、源集与守护扩展声明
+    device-smoke.sh        # 真机冒烟辅助:安装 / 启动 / 截图 / 点按 / 日志
 ```
 
 ## 系统能力
@@ -25,26 +27,65 @@ Screen Time Guard Kit(屏幕时间守护服务)。**不使用**无障碍扩展�
 
 - 设备:Phone / Tablet;地区:中国境内主空间
 - SDK:基础能力 6.0.0(20),共享时长策略 6.0.2(22),所以 `guard` 产物的 `compatibleSdkVersion` 是 `6.0.2(22)`;`soft` 产物保持 `5.0.0(12)`
-- 真正拦截需 ACL:`ohos.permission.MANAGE_SCREEN_TIME_GUARD`(申请入口目前仅对企业开发者开放)
+- 真正拦截需 ACL:`ohos.permission.MANAGE_SCREEN_TIME_GUARD`。正式申请指南注明企业入口限制;本地调试另有 DevEco 自动签名配置 ACL 的通道,应先核对实际调试 Profile,不能直接认定个人开发只能运行 `soft`。见[屏幕时间守护调试 FAQ](https://developer.huawei.com/consumer/cn/doc/harmonyOS-faqs/faqs-screentimeguard-1/)与[自动签名说明](https://developer.huawei.com/consumer/cn/doc/HarmonyOS-Guides/ide-signing-auto/)。
 
 ## 产物
 
 | 产物 | entry target | 说明 |
 |--|--|--|
 | `soft` | `default` | 无 ACL:界面 + 状态机,不真正拦截 |
-| `guard` | `guard` | 有 ACL:`src/guard` 里的权限声明与真实 Guard Kit 绑定覆盖 `src/main` 的占位 |
+| `guard` | `guard` | 系统守护实现;需 ACL 与签名后才能真机使用 |
 
 ## 开发流程
 
 - 改了 `docs/spec/test-vectors/*.json` 后,执行 `python3 harmony/scripts/sync-vectors.py` 重新生成 `core/src/test/vectors/VectorData.ets`(不要手改);加 `--check` 只校验是否同步
-- 没有 DevEco 时:`bash harmony/scripts/host-check/verify.sh`(需先在 `extension/` 下 `npm ci`)。它跑向量同步检查、`core` 的 `tsc --strict` 与全部 Hypium 单测(兼容 shim)、`entry` 两个变体的类型检查
+- 没有 DevEco 时:`bash harmony/scripts/host-check/verify.sh`(需先在 `extension/` 下 `npm ci`)。它跑向量同步检查、`core` 的 `tsc --strict` 与全部 Hypium 单测(兼容 shim,185 项)、`entry` 两个变体的类型检查和守护绑定的集成测试(Kit mock)
 - 有 DevEco 时:对 `core` 模块运行 `src/test` 下的 Hypium 用例;`soft` / `guard` 用不同 product 构建
+
+## 生成 HAP
+
+在仓库根目录设置本机工具路径,然后进入 `harmony/` 构建:
+
+```bash
+export DEVECO_HOME=/Applications/DevEco-Studio.app/Contents
+export DEVECO_SDK_HOME="$DEVECO_HOME/sdk"
+export NODE_HOME="$DEVECO_HOME/tools/node"
+export JAVA_HOME="$DEVECO_HOME/jbr/Contents/Home"
+export PATH="$JAVA_HOME/bin:$NODE_HOME/bin:$DEVECO_HOME/tools/ohpm/bin:$DEVECO_HOME/tools/hvigor/bin:$PATH"
+cd harmony
+ohpm install
+hvigorw --mode module -p product=soft -p module=entry@default -p buildMode=debug assembleHap --no-daemon --type-check
+hvigorw --mode module -p product=guard -p module=entry@guard -p buildMode=debug assembleHap --no-daemon --type-check
+python3 scripts/verify-hap.py soft entry/build/soft/outputs/default/entry-default-unsigned.hap
+python3 scripts/verify-hap.py guard entry/build/guard/outputs/guard/entry-guard-unsigned.hap
+```
+
+已验证 DevEco 自动签名的本地调试通道:生成的 debug Profile 含 `ohos.permission.MANAGE_SCREEN_TIME_GUARD`,并绑定一台调试手机。`guard` 已签名 HAP 已成功安装到 nova 14 Ultra(HarmonyOS 7.0.0)。这不等于取得正式发布资格。
+
+## 真机冒烟
+
+`scripts/device-smoke.sh` 封装了 `hdc` 的常用操作(设备序列号用 `DEVICE` 指定):
+
+```bash
+export DEVICE=<hdc list targets 里的序列号>
+scripts/device-smoke.sh install entry/build/guard/outputs/guard/entry-guard-signed.hap
+scripts/device-smoke.sh launch          # 唤醒、强制停止并重新启动
+scripts/device-smoke.sh shot rules      # 截图到 /tmp/rules.png(用 uitest screenCap)
+scripts/device-smoke.sh tap 636 1487    # 设备像素坐标(本机 1272x2860)
+```
+
+逐项清单见 [`docs/platform/harmony.md`](../docs/platform/harmony.md) 的“真机清单”。
+
+本机签名配置保存在 Git 忽略的 `signing-config.local.json`(内容为 DevEco 生成的 `app.signingConfigs` 数组,文件权限 0600),由 `hvigorfile.ts` 加载并用于 `guard`。新环境请先在 DevEco 配置自动签名,随后将该数组移入本地文件,清空共享 `build-profile.json5` 的签名配置及 product 的 `signingConfig` 引用,避免提交证书路径和密码。未配置签名的环境输出 unsigned HAP;本机已签名产物为 `entry/build/guard/outputs/guard/entry-guard-signed.hap`。
+
+`entry` 的 `guard` target 显式配置 `sourceRoots`;工厂通过 `entry/ets/enforcer/GuardBindingFactory` 选择变体。模块配置文件不会自动随源集合并。main 中声明守护权限以供 DevEco 自动签名申请 ACL;根目录 `hvigorfile.ts` 仅在 `guard` product 保留该声明,构建 `soft` / `default` 时明确移除,并核对最终 HAP 权限清单。
 
 ## 现状
 
-- 已完成:`core` 纯逻辑与单测、工程骨架、`AppController` / `StateStore`、`GuardKitEnforcer` 与真实绑定、`EntryAbility`(`onCreate` / `onNewWant` 解析系统拦截页的 want)
-- 联调用最小界面:新建规则、授权、选应用、开始时间会话。规则编辑、Gate / 询问、统计、设置等完整界面**尚未实现**
-- **没有在 DevEco 里编译过,也没有真机验证过**。未验证的假设清单见 [`docs/platform/harmony.md`](../docs/platform/harmony.md) 的“尚未验证的假设”,其中共享时长策略的 token 语义风险最高,启用 `guard` 前必须先在真机确认
+- 已完成:`core` 纯逻辑与单测、工程骨架、`AppController` / `StateStore` / `InboxStore`、`GuardKitEnforcer` 与真实绑定、`EntryAbility`(`onCreate` / `onNewWant` 解析系统拦截页与通知点击的 want)、守护扩展(`onStart` 写 inbox + 尽力发通知)、按使用量计时。
+- 界面:`Navigation` + 底部 `Tabs`(规则 / 统计 / 设置),规则编辑、守门(时间 / 目标)、冷静期拦截(含紧急解锁)、目标询问;文案有 `base` / `zh_CN` / `en_US` 三套资源。开发者区(设置页底部)有 1 分钟用量试用与真机实验场(`guard` 才显示)。
+- **没有做**:导出 / 导入;按使用量计时的剩余额度(系统在当前 SDK 下不提供,界面只显示额度);自定义系统拦截页。
+- 已使用本机 DevEco 工具链与 HarmonyOS SDK 6.1.1(API 24) 编译 `soft` / `guard` debug HAP 并校验。185 项宿主机核心测试与两个变体的类型检查通过。**`guard` 已在真机逐项验证**:授权、选应用、规则增删改、Gate、按使用量计时到期拦截、冷静期与紧急解锁、后台结算、通知点击回流、目标询问、统计与设置。**尚未验证**:全屏视频被打断、通知冷启动、英文界面实机、设备侧 Hypium、`soft` 装机。详见 [`docs/platform/harmony.md`](../docs/platform/harmony.md) 的“尚未验证的假设”。
 
 ## 与 Android 的差异(摘要)
 

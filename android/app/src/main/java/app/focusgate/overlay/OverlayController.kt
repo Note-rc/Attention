@@ -3,6 +3,7 @@ package app.focusgate.overlay
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -11,6 +12,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -21,6 +23,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.focusgate.R
+import app.focusgate.Graph
 import app.focusgate.Str
 import app.focusgate.core.CheckInAnswer
 import app.focusgate.core.FinishAnswer
@@ -32,13 +35,15 @@ import app.focusgate.engine.Engine
 import app.focusgate.engine.OverlayModel
 import app.focusgate.engine.Prompt
 import app.focusgate.engine.overlayModelFor
+import app.focusgate.engine.guardFallbackNeeded
 import app.focusgate.platform.ProtectedPackages
+import app.focusgate.ui.BlockedActivity
+import app.focusgate.ui.GateActivity
 import app.focusgate.ui.formatCountdown
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -142,6 +147,15 @@ class OverlayController(
     private var cardView: View? = null
     private var cardKey: String? = null
 
+    private data class GuardLaunch(val ruleId: String, val packageName: String, val blocked: Boolean)
+    private var guardLaunch: GuardLaunch? = null
+    private var guardReady = false
+    private var guardView: View? = null
+    private val guardCheck = Runnable {
+        guardReady = true
+        renderGuardFallback()
+    }
+
     /** 回答“还没”触发建议离开后,在这条规则上显示建议卡片,值为连续未完成次数 */
     private var suggestLeaveRule: String? = null
     private var suggestStreak = 0
@@ -157,7 +171,10 @@ class OverlayController(
         job = scope.launch(Dispatchers.Main) {
             combine(engine.state, engine.foreground) { state, foreground ->
                 state?.let { overlayModelFor(it, foreground, protectedPackages::isProtected) }
-            }.distinctUntilChanged().collect { render(it) }
+            }.collect {
+                if (it != model) render(it)
+                renderGuardFallback()
+            }
         }
     }
 
@@ -167,6 +184,63 @@ class OverlayController(
             handler.removeCallbacksAndMessages(null)
             removeBadge()
             removeCard()
+            clearGuardFallback()
+        }
+    }
+
+    /** 全屏视频/厂商系统可能拒绝后台拉起 Activity;超过宽限期仍没显示就用无障碍窗口遮住目标应用。 */
+    fun watchGuardLaunch(ruleId: String, packageName: String, blocked: Boolean) {
+        val request = GuardLaunch(ruleId, packageName, blocked)
+        if (guardLaunch == request) return
+        clearGuardFallback()
+        guardLaunch = request
+        handler.postDelayed(guardCheck, 800)
+    }
+
+    fun clearGuardFallback() {
+        handler.removeCallbacks(guardCheck)
+        guardLaunch = null
+        guardReady = false
+        guardView?.let { runCatching { wm.removeView(it) } }
+        guardView = null
+    }
+
+    private fun renderGuardFallback() {
+        val request = guardLaunch ?: return
+        if (!guardFallbackNeeded(engine.state.value, engine.foreground.value, request.ruleId, request.packageName) ||
+            GateActivity.visibleRuleId == request.ruleId || BlockedActivity.visibleRuleId == request.ruleId
+        ) {
+            clearGuardFallback()
+            return
+        }
+        if (!guardReady || guardView != null) return
+        val rule = engine.state.value?.rules?.firstOrNull { it.id == request.ruleId } ?: return
+        val view = card(
+            title = if (request.blocked) Str.get(R.string.blocked_title_expired) else Str.get(R.string.gate_title, rule.name),
+            goal = null,
+            tip = Str.get(R.string.overlay_guard_tip),
+            lockButtonsOnClick = false,
+            buttons = listOf(
+                Btn(Str.get(R.string.blocked_home), true) { Graph.platform.goHome() },
+                Btn(Str.get(R.string.overlay_guard_open), false) {
+                    // 用户点击覆盖窗口后主动打开完整页面,仍保留规则原有的时长/紧急解锁约束。
+                    val cls = if (request.blocked) BlockedActivity::class.java else GateActivity::class.java
+                    try {
+                        service.startActivity(Intent(service, cls)
+                            .putExtra(GateActivity.EXTRA_RULE_ID, request.ruleId)
+                            .putExtra(GateActivity.EXTRA_PACKAGE, request.packageName)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+                    } catch (e: Exception) {
+                        Log.w("FocusGate", "打开守门页面失败", e)
+                    }
+                },
+            ),
+        )
+        try {
+            wm.addView(view, cardParams())
+            guardView = view
+        } catch (e: Exception) {
+            Log.w("FocusGate", "显示守门兜底浮层失败", e)
         }
     }
 
@@ -176,7 +250,7 @@ class OverlayController(
      */
     suspend fun describe(): String = withContext(Dispatchers.Main) {
         val buttons = mutableListOf<String>()
-        val card = cardView
+        val card = guardView ?: cardView
         var title: String? = null
         if (card is ViewGroup) {
             fun visit(v: View) {
@@ -405,7 +479,7 @@ class OverlayController(
 
     /** 半透明遮罩 + 居中的圆角卡片,遮罩会拦截触摸,回答之前无法操作下面的应用 */
     @SuppressLint("SetTextI18n")
-    private fun card(title: String, goal: String?, tip: String?, buttons: List<Btn>): View {
+    private fun card(title: String, goal: String?, tip: String?, buttons: List<Btn>, lockButtonsOnClick: Boolean = true): View {
         val pal = palette()
         val scrim = FrameLayout(service).apply { setBackgroundColor(pal.scrim) }
         val box = LinearLayout(service).apply {
@@ -444,7 +518,7 @@ class OverlayController(
                 setPadding(dp(8), dp(14), dp(8), dp(14))
                 setOnClickListener {
                     // 防止连点:点过之后整行按钮不可用,状态变化会重绘整张卡片
-                    for (i in 0 until row.childCount) row.getChildAt(i).isEnabled = false
+                    if (lockButtonsOnClick) for (i in 0 until row.childCount) row.getChildAt(i).isEnabled = false
                     action()
                 }
             }

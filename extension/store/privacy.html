@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy · Attention / 注意力</title>
+    <meta
+      name="description"
+      content="Privacy policy for the Attention browser extension. Data stays on your device."
+    />
+    <style>
+      :root {
+        --bg: #f5f5fa;
+        --card: #ffffff;
+        --text: #1b1a33;
+        --muted: #6a6985;
+        --line: #e5e4f0;
+        --primary: #4f46e5;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+        color: var(--text);
+        background:
+          radial-gradient(900px 420px at 12% -10%, rgb(99 91 255 / 14%), transparent 60%),
+          radial-gradient(700px 360px at 92% 0%, rgb(56 189 248 / 10%), transparent 55%),
+          var(--bg);
+        line-height: 1.65;
+      }
+      main {
+        width: min(720px, calc(100% - 2rem));
+        margin: 0 auto;
+        padding: 3rem 0 4rem;
+      }
+      header {
+        display: flex;
+        gap: 0.9rem;
+        align-items: center;
+        margin-bottom: 1.75rem;
+      }
+      header img {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 1.55rem;
+        letter-spacing: -0.02em;
+      }
+      .tagline {
+        margin: 0.15rem 0 0;
+        color: var(--muted);
+        font-size: 0.95rem;
+      }
+      .meta {
+        color: var(--muted);
+        font-size: 0.9rem;
+        margin-bottom: 1.5rem;
+      }
+      .lang {
+        display: flex;
+        gap: 0.5rem;
+        margin-bottom: 1.25rem;
+      }
+      .lang a {
+        color: var(--primary);
+        text-decoration: none;
+        font-size: 0.9rem;
+        padding: 0.25rem 0.65rem;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        background: var(--card);
+      }
+      .lang a:hover {
+        border-color: var(--primary);
+      }
+      section {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 1.25rem 1.35rem;
+        margin-bottom: 1rem;
+      }
+      h2 {
+        margin: 0 0 0.6rem;
+        font-size: 1.05rem;
+      }
+      p,
+      ul {
+        margin: 0 0 0.75rem;
+        color: var(--text);
+      }
+      ul {
+        padding-left: 1.2rem;
+      }
+      li + li {
+        margin-top: 0.35rem;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      footer {
+        margin-top: 1.5rem;
+        color: var(--muted);
+        font-size: 0.85rem;
+      }
+      a {
+        color: var(--primary);
+      }
+      .en {
+        display: none;
+      }
+      html[lang='en'] .zh {
+        display: none;
+      }
+      html[lang='en'] .en {
+        display: block;
+      }
+      html[lang='en'] .lang-inline.en {
+        display: inline;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <img src="./icon-128.png" width="48" height="48" alt="Attention" />
+        <div>
+          <h1>Attention / 注意力</h1>
+          <p class="tagline zh">隐私政策</p>
+          <p class="tagline en">Privacy Policy</p>
+        </div>
+      </header>
+
+      <div class="lang">
+        <a href="#zh" onclick="document.documentElement.lang='zh-CN'">中文</a>
+        <a href="#en" onclick="document.documentElement.lang='en'">English</a>
+      </div>
+
+      <p class="meta zh">生效日期：2025-11-29 · 适用于 Chrome 扩展「注意力 / Attention」</p>
+      <p class="meta en">Effective date: 2025-11-29 · Applies to the Chrome extension “Attention”</p>
+
+      <section class="zh">
+        <h2>一句话总结</h2>
+        <p>
+          本扩展把规则、目标文案和会话记录<strong>只保存在你的浏览器本机</strong>。我们不运营后端，不上传、不出售、不与第三方共享这些数据。
+        </p>
+      </section>
+      <section class="en">
+        <h2>In short</h2>
+        <p>
+          This extension stores your rules, goal text, and session history
+          <strong>only on your device</strong>. There is no backend. We do not upload, sell, or share that data with third parties.
+        </p>
+      </section>
+
+      <section class="zh">
+        <h2>我们处理哪些数据</h2>
+        <ul>
+          <li><strong>规则配置</strong>：你添加的网站域名/路径、模式、时长档位、休息与严格程度等。</li>
+          <li><strong>目标文案</strong>：你在守门页写下的本次意图（仅本机保存）。</li>
+          <li><strong>会话与统计</strong>：开始/结束时间、用量、是否到期等历史，用于本机统计页。</li>
+          <li><strong>设置</strong>：如是否开启通知、界面语言偏好。</li>
+          <li><strong>主机权限</strong>：仅当你主动添加网站并同意时，扩展才获得该域名的访问权限，用于守门与拦截。</li>
+        </ul>
+        <p class="muted">扩展不会读取未授权网站的内容，也不会收集账号密码、支付信息或通讯录。</p>
+      </section>
+      <section class="en">
+        <h2>What data we handle</h2>
+        <ul>
+          <li><strong>Rules</strong>: site hosts/paths you add, modes, duration options, rest and strictness settings.</li>
+          <li><strong>Goal text</strong>: intentions you type on the gate page (stored locally only).</li>
+          <li><strong>Sessions &amp; stats</strong>: start/end times, usage, expiry, and related history for the on-device stats view.</li>
+          <li><strong>Settings</strong>: e.g. notification toggle and language preference.</li>
+          <li><strong>Host permissions</strong>: granted only when you add a site and approve access, so the extension can pause and block that site.</li>
+        </ul>
+        <p class="muted">
+          The extension does not read content on unauthorized sites, and does not collect passwords, payment data, or contacts.
+        </p>
+      </section>
+
+      <section class="zh">
+        <h2>数据如何使用与存储</h2>
+        <ul>
+          <li>用途仅限于扩展自身功能：在打开自选网站前守门、计时、提醒、到期收起，以及本机统计与备份。</li>
+          <li>存储位置：浏览器提供的 <code>chrome.storage</code>（本机）。</li>
+          <li>传输：正常使用<strong>不会</strong>把上述数据发往任何服务器。导入/导出由你在本机选择文件完成。</li>
+          <li>我们不使用远程分析、广告 SDK 或崩溃上报服务。</li>
+        </ul>
+      </section>
+      <section class="en">
+        <h2>How data is used and stored</h2>
+        <ul>
+          <li>Used only for core features: gating selected sites, timing, reminders, blocking when time is up, and local stats/backup.</li>
+          <li>Stored in the browser’s <code>chrome.storage</code> on your device.</li>
+          <li>Transfer: under normal use, this data is <strong>not</strong> sent to any server. Import/export is a local file you choose.</li>
+          <li>No remote analytics, ads SDKs, or crash-reporting services.</li>
+        </ul>
+      </section>
+
+      <section class="zh">
+        <h2>你如何控制数据</h2>
+        <ul>
+          <li>在设置页可随时导出或导入备份文件。</li>
+          <li>删除规则或清除扩展的存储数据即可移除记录。</li>
+          <li>在 <code>chrome://extensions</code> 停用或卸载扩展后，相关本地数据会随扩展数据一并清除（以 Chrome 行为为准）。</li>
+          <li>可随时撤销某个网站的主机权限。</li>
+        </ul>
+      </section>
+      <section class="en">
+        <h2>Your controls</h2>
+        <ul>
+          <li>Export or import a backup anytime from Settings.</li>
+          <li>Delete rules or clear the extension’s storage to remove records.</li>
+          <li>Disabling or uninstalling the extension at <code>chrome://extensions</code> removes its local data (per Chrome’s behavior).</li>
+          <li>You can revoke host permission for any site at any time.</li>
+        </ul>
+      </section>
+
+      <section class="zh">
+        <h2>儿童与敏感信息</h2>
+        <p>本扩展面向一般用户管理自身注意力，不面向儿童收集信息，也不要求提供敏感身份信息。</p>
+      </section>
+      <section class="en">
+        <h2>Children &amp; sensitive data</h2>
+        <p>
+          The extension helps people manage their own attention. It is not directed at children and does not ask for sensitive identity information.
+        </p>
+      </section>
+
+      <section class="zh">
+        <h2>政策变更</h2>
+        <p>若处理方式发生实质变化，我们会更新本页并调整生效日期。继续使用即表示你知悉更新后的说明。</p>
+      </section>
+      <section class="en">
+        <h2>Changes</h2>
+        <p>
+          If our practices change in a material way, we will update this page and the effective date. Continued use means you are aware of the updated notice.
+        </p>
+      </section>
+
+      <section class="zh">
+        <h2>联系</h2>
+        <p>
+          关于隐私问题，请通过 Chrome 网上应用店该扩展条目中的开发者联系方式与我们联系（上架后以商店页面为准）。
+        </p>
+      </section>
+      <section class="en">
+        <h2>Contact</h2>
+        <p>
+          For privacy questions, contact us via the developer contact details on the extension’s Chrome Web Store listing (once published).
+        </p>
+      </section>
+
+      <footer>
+        <span class="zh">注意力是稀缺资源，要珍惜使用。</span>
+        <span class="en">Attention is scarce. Spend it on purpose.</span>
+      </footer>
+    </main>
+    <script>
+      if (location.hash === '#en' || (navigator.language || '').toLowerCase().startsWith('en')) {
+        document.documentElement.lang = 'en'
+      }
+      window.addEventListener('hashchange', () => {
+        document.documentElement.lang = location.hash === '#en' ? 'en' : 'zh-CN'
+      })
+    </script>
+  </body>
+</html>

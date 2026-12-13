@@ -258,11 +258,11 @@
       "rule": { "mode": "goal", "checkInIntervalMin": 15 },
       "steps": [
         {
-          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "   abc  ", "intervalMin": 10 },
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "   a  ", "intervalMin": 10 },
           "expect": { "effects": [{ "type": "rejected", "reason": "goal_too_short" }], "runtime": { "session": null } }
         },
         {
-          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "😀😀😀", "intervalMin": 10 },
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "😀", "intervalMin": 10 },
           "expect": { "effects": [{ "type": "rejected", "reason": "goal_too_short" }] }
         },
         {
@@ -280,12 +280,12 @@
       ]
     },
     {
-      "name": "goal_text_code_points: 四个码点的表情符号文本合法",
+      "name": "goal_text_code_points: 两个码点的表情符号文本合法",
       "rule": { "mode": "goal" },
       "steps": [
         {
-          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "😀😀😀😀", "intervalMin": 5 },
-          "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "goalText": "😀😀😀😀" } } }
+          "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "😀😀", "intervalMin": 5 },
+          "expect": { "effects": [{ "type": "allow" }], "runtime": { "session": { "goalText": "😀😀" } } }
         }
       ]
     },

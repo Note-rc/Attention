@@ -15,5 +15,9 @@
         <activity
             android:name=".SecondActivity"
             android:exported="false" />
+        <activity
+            android:name=".FullscreenActivity"
+            android:exported="true"
+            android:screenOrientation="landscape" />
     </application>
 </manifest>

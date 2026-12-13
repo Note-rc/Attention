@@ -1,4 +1,4 @@
-// 端到端测试用的“被守门应用”:只有一个显示文字的页面,用来在模拟器上验证检测与拦截。
+// 端到端测试用的“被守门应用”:普通页面和本地全屏视频,用于验证检测与拦截。
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")

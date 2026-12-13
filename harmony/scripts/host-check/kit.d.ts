@@ -1,17 +1,51 @@
 // 宿主机类型检查用的系统 Kit 声明,按官方文档手写,只覆盖 entry 代码用到的部分。
 // 它只能证明 entry 对 core 的引用与 Kit 用法在类型上自洽,不能代替 DevEco 的 ArkTS 编译。
 declare function canIUse(syscap: string): boolean
+/** 资源引用,只覆盖用到的 id */
+declare function $r(name: string): { id: number }
+/** 资源引用,只覆盖用到的 id */
+declare function $r(name: string): { id: number }
+declare function setTimeout(handler: () => void, ms: number): number
+/** ArkUI 全局的应用级存储,只覆盖控制器用到的部分 */
+declare class AppStorage {
+  static setOrCreate<T>(propName: string, newValue: T): boolean
+}
 
 declare module '@kit.AbilityKit' {
   export namespace common {
+    class ResourceManager {
+      getStringSync(resId: number): string
+    }
     class Context {
       filesDir: string
+      resourceManager: ResourceManager
     }
     class UIAbilityContext extends Context {}
   }
   export interface Want {
+    bundleName?: string
+    abilityName?: string
     parameters?: Record<string, Object>
   }
+  export namespace wantAgent {
+    enum OperationType {
+      UNKNOWN_TYPE = 0,
+      START_ABILITY = 1,
+    }
+    enum WantAgentFlags {
+      ONE_TIME_FLAG = 0,
+      UPDATE_PRESENT_FLAG = 2,
+    }
+    interface WantAgentInfo {
+      wants: Want[]
+      actionType?: OperationType
+      requestCode: number
+      actionFlags?: WantAgentFlags[]
+    }
+    type WantAgent = object
+    function getWantAgent(info: WantAgentInfo): Promise<WantAgent>
+  }
+  export class ExtensionAbility {}
   export namespace AbilityConstant {
     interface LaunchParam {}
   }
@@ -44,6 +78,35 @@ declare module '@kit.ArkUI' {
   }
 }
 
+declare module '@kit.NotificationKit' {
+  import { wantAgent } from '@kit.AbilityKit'
+  export namespace notificationManager {
+    enum ContentType {
+      NOTIFICATION_CONTENT_BASIC_TEXT = 1,
+    }
+    interface NotificationBasicContent {
+      title: string
+      text: string
+    }
+    interface NotificationContent {
+      notificationContentType: ContentType
+      normal?: NotificationBasicContent
+    }
+    interface NotificationRequest {
+      id?: number
+      content: NotificationContent
+      wantAgent?: wantAgent.WantAgent
+    }
+    enum SlotType {
+      SERVICE_INFORMATION = 2,
+    }
+    function publish(request: NotificationRequest): Promise<void>
+    function cancel(id: number): Promise<void>
+    function isNotificationEnabled(): Promise<boolean>
+    function requestEnableNotification(context: unknown): Promise<void>
+  }
+}
+
 declare module '@kit.BasicServicesKit' {
   export interface BusinessError extends Error {
     code: number
@@ -69,6 +132,9 @@ declare module '@kit.CoreFileKit' {
     function fsyncSync(fd: number): void
     function closeSync(file: File | number): void
     function renameSync(oldPath: string, newPath: string): void
+    function mkdirSync(path: string): void
+    function listFileSync(path: string): string[]
+    function unlinkSync(path: string): void
   }
 }
 
@@ -116,6 +182,15 @@ declare module '@kit.ScreenTimeGuardKit' {
     function stopGuardStrategy(name: string): Promise<void>
     function setAppsRestriction(info: AppInfo, t: RestrictionType): Promise<void>
     function releaseAppsRestriction(info: AppInfo, t: RestrictionType): Promise<void>
+  }
+  // 与 SDK 声明保持一致:这个类型上拿不到 Context 的成员(如 filesDir),需要转型
+  export class TimeGuardExtensionContext {}
+  export class TimeGuardExtensionAbility {
+    context: TimeGuardExtensionContext
+    onStart(strategyName: string): Promise<void>
+    onStop(strategyName: string): Promise<void>
+    onUserAuthSwitchOn(): Promise<void>
+    onUserAuthSwitchOff(): Promise<void>
   }
   export namespace appPicker {
     function startAppPicker(context: common.Context, appSelection: guardService.AppInfo): Promise<string[]>

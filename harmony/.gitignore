@@ -1,6 +1,9 @@
 /node_modules
 /oh_modules
+**/oh_modules/
+**/BuildProfile.ets
 /local.properties
+/signing-config.local.json
 /.idea
 **/build
 /.hvigor

@@ -68,6 +68,11 @@ export function goalStrategyName(sessionId: string): string {
   return buildStrategyName('g', sessionId)
 }
 
+/** 按使用量计时的时间会话的策略名(共享时长策略,与墙钟起止策略的 fg_t_ 区分) */
+export function usageStrategyName(sessionId: string): string {
+  return buildStrategyName('u', sessionId)
+}
+
 function buildStrategyName(kindTag: string, sessionId: string): string {
   let id = ''
   for (let i = 0; i < sessionId.length; i++) {
@@ -118,8 +123,9 @@ function activeSessionOf(rt: RuleRuntime | undefined): Session | undefined {
 /**
  * 由规则与运行态规划系统限制:
  * - 空闲或锁定中:直接限制(setAppsRestriction 黑名单),用户打开受控应用会见到系统拦截页。
- * - 时间控制会话进行中:摘掉直接限制,建共享时长策略,额度为剩余分钟(向上取整,至少 1)。
- *   到期但尚未结算时按直接限制处理,等回到本应用由 usageDue / tick 结算。
+ * - 时间控制会话进行中:摘掉直接限制。按使用量计时的会话(usageQuotaMin)创建共享时长 + 许可清单策略;
+ *   否则按持久化截止时刻创建黑名单起止策略(墙钟,旧系统与降级路径)。
+ *   墙钟会话到期但尚未结算时按直接限制处理,等回到本应用由 usageDue / tick 结算。
  * - 目标会话进行中:摘掉直接限制,建起止时间策略,在 nextCheckInAt 的时刻开始强制打断,持续到次日同一时刻前一分钟,
  *   回答后由重新规划撤换;等待回答中直接限制。
  * state: 当前应用状态
@@ -148,15 +154,30 @@ export function planGuard(state: AppState, now: number, tzOffsetMin: number): Gu
         addUnique(blocked, tokens)
         continue
       }
-      let minutes = Math.ceil(remainingMs / MINUTE_MS)
-      if (minutes < 1) minutes = 1
-      if (minutes > MAX_DURATION_MIN) minutes = MAX_DURATION_MIN
+      if (session.usageQuotaMin !== undefined) {
+        // 按使用量计时:共享时长策略 + 许可清单(只含所选应用),系统只累计这些应用的前台使用,离开即暂停;
+        // 额度用尽那一刻策略生效(扩展 onStart / 拦截页),此后只限制所选应用。额度固定,重新打开 App 不会重置。
+        const quota = Math.min(Math.max(1, Math.floor(session.usageQuotaMin)), MAX_DURATION_MIN)
+        strategies.push({
+          name: usageStrategyName(session.id),
+          kind: 'inclusiveDuration',
+          restriction: 'trustlist',
+          tokens,
+          totalDurationMin: quota,
+        })
+        continue
+      }
+      // 系统策略只支持分钟。向上对齐,避免比界面倒计时提前拦截;
+      // 使用固定截止时间,重新打开 App 不会重置额度,也不会把目标变成许可清单。
+      const cutoff = Math.ceil((session.deadlineAt ?? now) / MINUTE_MS) * MINUTE_MS
       strategies.push({
         name: timeStrategyName(session.id),
-        kind: 'inclusiveDuration',
-        restriction: 'trustlist',
+        kind: 'startEnd',
+        restriction: 'blocklist',
         tokens,
-        totalDurationMin: minutes,
+        startTime: formatClock(cutoff, tzOffsetMin),
+        // 结束点置于会话开始之前,让“现在到截止”的放行窗口不落入跨日限制区间。
+        endTime: formatClock(session.startedAt - MINUTE_MS, tzOffsetMin),
       })
       continue
     }
@@ -171,7 +192,7 @@ export function planGuard(state: AppState, now: number, tzOffsetMin: number): Gu
       restriction: 'blocklist',
       tokens,
       startTime: formatClock(session.nextCheckInAt, tzOffsetMin),
-      endTime: formatClock(session.nextCheckInAt - MINUTE_MS, tzOffsetMin),
+      endTime: formatClock(session.nextCheckInAt - (session.checkInIntervalMin ?? rule.checkInIntervalMin) * MINUTE_MS - MINUTE_MS, tzOffsetMin),
     })
   }
 

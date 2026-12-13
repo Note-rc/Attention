@@ -112,7 +112,7 @@ export default function guardPlanTest(): void {
       expect(plan.truncated).assertTrue()
     })
 
-    it('时间会话中摘掉直接限制,建共享时长策略,额度为剩余分钟向上取整', 0, () => {
+    it('时间会话只限制所选应用,截止时刻固定且不随重新打开而重置', 0, () => {
       const rule = makeRule('r1', ['tok-a'])
       const rt = startTime(rule, 1000, 15)
       const state = makeState([rule], [rt])
@@ -122,15 +122,23 @@ export default function guardPlanTest(): void {
       expect(fresh.strategies.length).assertEqual(1)
       const s0 = fresh.strategies[0]
       expect(s0.name).assertEqual('fg_t_ab12cd34ef56')
-      expect(s0.kind).assertEqual('inclusiveDuration')
-      expect(s0.restriction).assertEqual('trustlist')
-      expect(s0.totalDurationMin).assertEqual(15)
+      expect(s0.kind).assertEqual('startEnd')
+      expect(s0.restriction).assertEqual('blocklist')
+      expect(s0.startTime).assertEqual('00:16')
+      expect(s0.endTime).assertEqual('23:59')
       expect(s0.tokens.join(',')).assertEqual('tok-a')
 
-      // 过了 61 秒,剩余 13 分 59 秒,向上取整为 14
-      expect(planGuard(state, 1000 + 61000, 0).strategies[0].totalDurationMin).assertEqual(14)
-      // 只剩 1 毫秒也至少 1 分钟
-      expect(planGuard(state, 1000 + 15 * MIN - 1, 0).strategies[0].totalDurationMin).assertEqual(1)
+      expect(planGuard(state, 1000 + 61000, 0).strategies[0].startTime).assertEqual(s0.startTime)
+      expect(planGuard(state, 1000 + 15 * MIN - 1, 0).strategies[0].startTime).assertEqual(s0.startTime)
+    })
+
+    it('跨午夜会话在截止前仍处于放行窗口,使用设备时区', 0, () => {
+      const rule = makeRule('r1', ['tok-a'])
+      const began = (15 * 60 + 50) * MIN
+      const state = makeState([rule], [startTime(rule, began, 15)])
+      const strategy = planGuard(state, began + MIN, 480).strategies[0]
+      expect(strategy.startTime).assertEqual('00:05')
+      expect(strategy.endTime).assertEqual('23:49')
     })
 
     it('时间会话墙钟已到期但尚未结算时回到直接限制', 0, () => {
@@ -163,11 +171,11 @@ export default function guardPlanTest(): void {
       expect(g.kind).assertEqual('startEnd')
       expect(g.restriction).assertEqual('blocklist')
       expect(g.startTime).assertEqual('00:10')
-      expect(g.endTime).assertEqual('00:09')
+      expect(g.endTime).assertEqual('23:59')
 
       const shanghai = planGuard(state, 1000, 480)
       expect(shanghai.strategies[0].startTime).assertEqual('08:10')
-      expect(shanghai.strategies[0].endTime).assertEqual('08:09')
+      expect(shanghai.strategies[0].endTime).assertEqual('07:59')
     })
 
     it('目标会话等待回答时直接限制并撤掉打断策略', 0, () => {

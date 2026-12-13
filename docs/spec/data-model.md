@@ -93,6 +93,7 @@ interface GuardRule extends SyncMeta {
  * closedAt: 仅 Android 进行中的会话使用:目标被“收起”(回到桌面、熄屏、锁屏)的起始时间戳;切到别的应用(后台)或在目标内时为空。超过 3 分钟没回来会话结束;回来或结束时清除,历史会话里不会有它。其他平台不读也不写
  * awayMs: 已经回来的离开累计时长(毫秒),统计使用时长时要扣掉;从没离开过为空
  * emergency: 是否为紧急解锁产生的会话
+ * usageQuotaMin: 仅鸿蒙使用:按使用量计时的额度(分钟),由系统共享时长策略只累计所选应用的前台使用,有值时墙钟不让会话到期,此时 deadlineAt 只是 24 小时兜底。其他平台不读也不写,读到直接忽略
  * targetValue: 触发本次会话的目标标识(网站域名或应用包名),统计按它展示;旧数据或事件没带时没有这个字段
  * targetLabel: 触发目标的展示名(网站为域名,应用为应用名),统计里直接显示;没有时展示 targetValue
  * checkIns: 询问记录(时间与回答)
@@ -113,6 +114,7 @@ interface Session extends SyncMeta {
   closedAt?: number
   awayMs?: number
   emergency?: boolean
+  usageQuotaMin?: number
   targetValue?: string
   targetLabel?: string
   checkIns: { at: number; answer: 'done' | 'notYet' | 'giveUp' }[]
@@ -160,7 +162,7 @@ interface Settings extends SyncMeta {
 
 ## 常量
 
-- `GOAL_MIN_LENGTH` = 4:目标文本去掉首尾空白后的最小长度,按 Unicode 码点计数
+- `GOAL_MIN_LENGTH` = 2:目标文本去掉首尾空白后的最小长度,按 Unicode 码点计数
 - `CHECKIN_OPTIONS_MIN` = [5, 10, 15, 30]:询问间隔的候选档位(分钟)
 - `CHECKIN_REPROMPT_MS` = 120000:弹出询问后无回答,多久再次提醒
 - `ESCALATE_MIN_INTERVAL_MIN` = 1:升级提醒时询问间隔缩短的下限(分钟)

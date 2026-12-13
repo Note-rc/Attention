@@ -6,6 +6,7 @@ import {
   GOAL_MIN_LENGTH,
   MINUTE_MS,
   SCHEMA_VERSION,
+  USAGE_SESSION_MAX_MS,
   emergencyLimitPerDay,
 } from './Constants'
 import {
@@ -59,7 +60,10 @@ export function isActiveRule(rule: GuardRule): boolean {
 
 export function usedMs(s: Session, now: number): number {
   const end = s.endedAt ?? s.leftAt ?? now
-  return Math.max(0, end - s.startedAt - (s.awayMs ?? 0))
+  const wall = Math.max(0, end - s.startedAt - (s.awayMs ?? 0))
+  // 按使用量计时的会话,系统只累计所选应用的前台使用,不可能超过额度;墙钟里包含没在用的时间,这里按额度封顶
+  if (s.usageQuotaMin !== undefined) return Math.min(wall, s.usageQuotaMin * MINUTE_MS)
+  return wall
 }
 
 function cloneSession(s: Session): Session {
@@ -90,6 +94,7 @@ function cloneSession(s: Session): Session {
   if (s.leftAt !== undefined) copy.leftAt = s.leftAt
   if (s.awayMs !== undefined) copy.awayMs = s.awayMs
   if (s.emergency !== undefined) copy.emergency = s.emergency
+  if (s.usageQuotaMin !== undefined) copy.usageQuotaMin = s.usageQuotaMin
   return copy
 }
 
@@ -156,7 +161,13 @@ function settle(runtime: RuleRuntime, rule: GuardRule, at: number, ctx: FsmConte
           effects.push({ type: 'sessionEnded', session: finishSession(s, 'ended', s.leftAt, at, ctx) })
         }
       } else if (s.deadlineAt !== undefined && s.deadlineAt <= at) {
-        expireTime(rt, s, rule, s.deadlineAt, at, ctx, effects)
+        if (s.usageQuotaMin !== undefined) {
+          // 按使用量计时:墙钟到点不算用完额度。deadlineAt 只是兜底,到了说明一直没用满,按普通结束,不进冷静期
+          rt.session = undefined
+          effects.push({ type: 'sessionEnded', session: finishSession(s, 'ended', s.deadlineAt, at, ctx) })
+        } else {
+          expireTime(rt, s, rule, s.deadlineAt, at, ctx, effects)
+        }
       }
     } else if (s.leftAt !== undefined) {
       if (s.leftAt + rule.graceLeaveSec * 1000 <= at) {
@@ -233,12 +244,13 @@ export function step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx
     if (rule.mode === 'goal') return reject('mode_not_allowed')
     const durationMin = event.durationMin ?? -1
     if (rule.durationOptionsMin.indexOf(durationMin) < 0) return reject('invalid_duration')
+    const byUsage = event.byUsage === true
     const session: Session = {
       id: event.sessionId ?? '',
       ruleId: rule.id,
       mode: 'time',
       startedAt: at,
-      deadlineAt: at + durationMin * MINUTE_MS,
+      deadlineAt: byUsage ? at + USAGE_SESSION_MAX_MS : at + durationMin * MINUTE_MS,
       checkIns: [],
       status: 'active',
       deviceId: ctx.deviceId,
@@ -246,6 +258,7 @@ export function step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx
       updatedAt: at,
       deleted: false,
     }
+    if (byUsage) session.usageQuotaMin = durationMin
     if (event.targetValue && event.targetValue.length > 0) session.targetValue = event.targetValue
     if (event.targetLabel && event.targetLabel.length > 0) session.targetLabel = event.targetLabel
     rt.session = session

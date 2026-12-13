@@ -1,6 +1,7 @@
 import { AppState, FsmEvent, GuardRule } from '../core/Types'
 import { isActiveRule } from '../core/Fsm'
-import { goalStrategyName, harmonyTokensOf, timeStrategyName } from './GuardPlan'
+import { harmonyTokensOf } from './GuardPlan'
+import { sessionStrategyNames } from './GuardInbox'
 
 // 系统拦截页跳回本应用时携带的 want 参数解析(纯逻辑)。参数含义见 docs/platform/harmony.md。
 
@@ -54,11 +55,13 @@ export function resolveGuardWant(state: AppState, params: GuardWantParams, at: n
   let matched: string | undefined = undefined
   const session = state.runtime[rule.id]?.session
   if (session !== undefined && session.status === 'active') {
-    const name = session.mode === 'time' ? timeStrategyName(session.id) : goalStrategyName(session.id)
-    if (params.strategyNames.indexOf(name) >= 0) {
-      matched = name
-      events.push({ type: 'usageDue', at })
+    for (const name of sessionStrategyNames(session)) {
+      if (params.strategyNames.indexOf(name) >= 0) {
+        matched = name
+        break
+      }
     }
+    if (matched !== undefined) events.push({ type: 'usageDue', at })
   }
   events.push({ type: 'open', at })
   return { ruleId: rule.id, matchedStrategy: matched, events }

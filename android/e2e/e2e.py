@@ -33,6 +33,8 @@ def setup():
     shell(f"cmd locale set-app-locales {APP} --locales zh-CN", check=False)
     shell(f"settings put secure enabled_accessibility_services {lib.SERVICE}")
     shell("settings put secure accessibility_enabled 1")
+    # 新模拟器第一次进入沉浸式全屏会盖住页面,先确认该系统教学提示。
+    shell("settings put secure immersive_mode_confirmations confirmed")
     shell(f"pm grant {APP} android.permission.POST_NOTIFICATIONS", check=False)
     shell("input keyevent KEYCODE_WAKEUP")
     shell("wm dismiss-keyguard", check=False)
@@ -601,7 +603,8 @@ def scenario_config():
     lib.screenshot("10-config-empty")
 
     tap_text("添加第一条规则", exact=True)
-    R.check("进入添加页", wait_text("规则名称"))
+    R.check("进入添加页", wait_text("容易走神的应用"))
+    R.check("默认收起更多设置,只露出应用、方式和每次最长", lib.has_text("停一下的方式") and lib.has_text("每次最长") and not lib.has_text("规则名称"))
     tap_text("保存", exact=True)
     R.check("没选应用时不能保存", wait_text("至少选择一个应用") and not rules())
 
@@ -615,7 +618,7 @@ def scenario_config():
     lib.screenshot("11-config-picker")
     tap_text("测试目标", exact=True)
     tap_text("完成(已选 1 个)", exact=True)
-    R.check("回到编辑页并带上应用", wait_text("规则名称") and lib.has_text("app.focusgate.testtarget"))
+    R.check("回到编辑页并带上应用", wait_text("容易走神的应用") and lib.has_text("app.focusgate.testtarget"))
     tap_text("时间控制", exact=True)
     tap_text("保存", exact=True)
     time.sleep(1.2)
@@ -634,15 +637,17 @@ def scenario_config():
     open_app()
     tap_text("编辑", exact=True)
     wait_text("编辑规则")
-    tap_text("30 分钟", exact=True)  # 第一个是可选时长里的 30 分钟
+    tap_text("15 分钟", exact=True)  # 收起状态下只有「每次最长」里有这个选项
     tap_text("保存", exact=True)
     time.sleep(1.2)
     r = rules()[0]
-    R.check("去掉最长档位立即生效", r["durationOptionsMin"] == [5, 10, 15], str(r))
+    R.check("把每次最长改成 15 分钟立即生效", r["durationOptionsMin"] == [5, 10, 15], str(r))
 
     print("  — 放宽同样立即生效")
     tap_text("编辑", exact=True)
     wait_text("编辑规则")
+    tap_text("更多设置", exact=True)
+    R.check("展开后能看到名称", wait_text("规则名称"))
     scroll_to("宽松")
     tap_text("宽松", exact=True)
     tap_text("保存", exact=True)
@@ -706,7 +711,68 @@ def scenario_permission():
     R.check("重新开启后恢复守门", wait_text("要打开「测试目标」吗?"))
 
 
+def scenario_fullscreen():
+    print("\n场景:沉浸式横屏视频 — 持续播放时到期拦截、后台弹页失败兜底、目标询问")
+
+    def play():
+        adb("logcat", "-c")
+        tap_text("播放全屏视频", exact=True)
+        R.check("进入横屏全屏视频", wait_top("FullscreenActivity"), top_activity())
+        end = time.time() + 5
+        while time.time() < end:
+            if "VIDEO_RENDERING" in adb("logcat", "-d", "-s", "FocusGateVideo:I"):
+                break
+            time.sleep(0.3)
+        R.check("本地视频实际开始渲染", "VIDEO_RENDERING" in adb("logcat", "-d", "-s", "FocusGateVideo:I"))
+        R.check("全屏播放仍算正在使用", runtime()["session"].get("leftAt") is None)
+
+    fresh(mode="time", lockout=30)
+    open_gate()
+    start_time(5)
+    play()
+    advance(minutes=5)
+    R.check("持续播放时到期自动拉起拦截页", wait_top("BlockedActivity"), top_activity())
+    R.check("正常拦截时不残留兜底浮层", wait_overlay(lambda o: o.get("card") is None) is not None)
+
+    fresh(mode="time", lockout=30)
+    lib.broadcast("SUPPRESS_GUARD", enabled=1)
+    try:
+        launch_target()
+        o = wait_overlay(lambda o: bool(o.get("card")))
+        R.check("系统拒绝守门页时由浮层守门", bool(o) and "GateActivity" not in top_activity(), str(o))
+        tap_overlay("查看选项")
+        R.check("浮层能主动打开完整守门页", wait_top("GateActivity"))
+        start_time(5)
+        play()
+        advance(minutes=5)
+        o = wait_overlay(lambda o: o.get("card") == "这次约定的时间到了")
+        R.check("全屏播放且系统拒绝弹页时显示拦截浮层", bool(o) and "FullscreenActivity" in top_activity(), str(o))
+        lib.screenshot("fullscreen-fallback")
+        tap_overlay("查看选项")
+        R.check("兜底浮层能打开完整拦截页", wait_top("BlockedActivity"))
+        R.check("拦截页显示后撤掉兜底浮层", wait_overlay(lambda o: o.get("card") is None) is not None)
+        home()
+        launch_target()
+        R.check("锁定期再次进入仍有兜底拦截", bool(wait_overlay(lambda o: bool(o.get("card")))))
+        tap_overlay("返回桌面")
+        R.check("兜底浮层可返回桌面", wait_top("launcher"), top_activity())
+        R.check("离开后浮层撤销", wait_overlay(lambda o: o.get("card") is None) is not None)
+    finally:
+        lib.broadcast("SUPPRESS_GUARD", enabled=0)
+
+    fresh(mode="goal", interval=5)
+    start_goal("watch a lesson", 5)
+    play()
+    advance(minutes=5)
+    o = wait_overlay(lambda o: o.get("card") == "目标完成了吗?")
+    R.check("持续全屏播放时目标询问覆盖视频", bool(o) and "FullscreenActivity" in top_activity(), str(o))
+    lib.screenshot("fullscreen-prompt")
+    tap_overlay("还没")
+    R.check("横屏询问可回答并继续会话", len(runtime()["session"]["checkIns"]) == 1)
+
+
 SCENARIOS = {
+    "fullscreen": scenario_fullscreen,
     "config": scenario_config,
     "time": scenario_time,
     "emergency": scenario_emergency,
