@@ -12,6 +12,7 @@ export default defineConfig({
   srcDir: 'src',
   outDir: e2e === 'narrow' ? '.output-e2e-narrow' : e2e === '1' ? '.output-e2e' : '.output',
   modules: ['@wxt-dev/module-react'],
+  zip: { name: 'attention' },
   manifest: {
     // 名称和简介走 public/_locales 下的多语言文件(英文为默认,中文浏览器显示中文)
     default_locale: 'en',
