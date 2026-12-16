@@ -12,6 +12,7 @@ let files: [(label: String, run: (VectorSuite) throws -> Void)] = [
     ("fsm-managed.json", { try $0.runFsmFile("fsm-managed.json") }),
     ("merge.json", { try $0.runMergeFile("merge.json") }),
     ("export/import", { $0.runExportAndImportChecks() }),
+    ("legacy import", { $0.runLegacyImportChecks() }),
 ]
 
 var failed = false

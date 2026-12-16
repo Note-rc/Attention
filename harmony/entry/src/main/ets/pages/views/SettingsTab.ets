@@ -1,17 +1,7 @@
 import { router } from '@kit.ArkUI'
-import { AppController, CommandResult } from '../../app/AppController'
+import { AppController } from '../../app/AppController'
 import { notificationsAllowed, requestNotificationPermission } from '../../notify/Notifier'
-import { COLOR_CARD, COLOR_MUTED, errorRes, hostContextOf, toast } from './Common'
-
-/**
- * 开发试用用的规则:只保留 ID 与名称
- * id: 规则 ID
- * name: 规则名称
- */
-interface TrialRule {
-  id: string
-  name: string
-}
+import { COLOR_CARD, COLOR_MUTED, hostContextOf } from './Common'
 
 /** 设置页:系统守护授权、通知、语言、能力边界说明,以及仅用于真机验证的开发者区 */
 @Component
@@ -23,7 +13,6 @@ export struct SettingsTab {
   @State notifyEnabled: boolean = true
   @State notifyAllowed: boolean = true
   @State labAvailable: boolean = false
-  @State trialRules: TrialRule[] = []
 
   aboutToAppear(): void {
     this.reload()
@@ -37,11 +26,6 @@ export struct SettingsTab {
     this.needsAuth = controller.isAuthorizationNeeded()
     this.notifyEnabled = controller.getState().settings.notificationsEnabled
     this.labAvailable = controller.labService() !== undefined
-    const rules: TrialRule[] = []
-    for (const rule of controller.getState().rules) {
-      if (!rule.deleted && rule.enabled) rules.push({ id: rule.id, name: rule.name })
-    }
-    this.trialRules = rules
     // 系统通知授权可能在系统设置里被改动,但查询要跨进程,不必每秒一次
     if (this.rev % 10 === 0) this.refreshNotifyAllowed()
   }
@@ -67,13 +51,6 @@ export struct SettingsTab {
     this.notifyAllowed = await requestNotificationPermission(hostContextOf(this.getUIContext()))
   }
 
-  private async trial(ruleId: string): Promise<void> {
-    const controller = AppController.get()
-    if (controller === undefined) return
-    const result: CommandResult = await controller.startTime(ruleId, 1, true)
-    toast(this.getUIContext(), result.ok ? $r('app.string.settings_dev_started') : errorRes(result.reason, ''))
-  }
-
   private openLab(): void {
     router.pushUrl({ url: 'pages/Lab' })
   }
@@ -87,7 +64,9 @@ export struct SettingsTab {
           this.notifyCard()
           this.infoCard($r('app.string.settings_language_title'), $r('app.string.settings_language_body'))
           this.infoCard($r('app.string.settings_limits_title'), $r('app.string.settings_limits_body'))
-          this.devCard()
+          if (this.labAvailable) {
+            this.devCard()
+          }
         }
         .width('100%')
         .padding({ bottom: 16 })
@@ -178,24 +157,13 @@ export struct SettingsTab {
     Column({ space: 8 }) {
       this.card($r('app.string.settings_dev_title'))
       Text($r('app.string.settings_dev_hint')).fontSize(13).fontColor(COLOR_MUTED)
-      ForEach(this.trialRules, (rule: TrialRule) => {
-        Button($r('app.string.settings_dev_trial', rule.name), { type: ButtonType.Normal })
-          .height(36)
-          .fontSize(14)
-          .borderRadius(18)
-          .onClick(() => {
-            this.trial(rule.id)
-          })
-      }, (rule: TrialRule) => `${rule.id}_${rule.name}`)
-      if (this.labAvailable) {
-        Button($r('app.string.settings_dev_lab'), { type: ButtonType.Normal })
-          .height(36)
-          .fontSize(14)
-          .borderRadius(18)
-          .onClick(() => {
-            this.openLab()
-          })
-      }
+      Button($r('app.string.settings_dev_lab'), { type: ButtonType.Normal })
+        .height(36)
+        .fontSize(14)
+        .borderRadius(18)
+        .onClick(() => {
+          this.openLab()
+        })
     }
     .width('100%')
     .padding(16)

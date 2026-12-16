@@ -37,7 +37,7 @@ swift run FocusCoreVectorRunner   # 只装了 Command Line Tools 也能跑,逐�
 swift test                        # 需要 Xcode 或完整工具链(Testing / XCTest)
 ```
 
-两者跑的是同一份 `VectorSuite`,覆盖 `fsm.json`、`fsm-managed.json`、`merge.json`,另外还校验导出过滤与导入校验。
+两者跑的是同一份 `VectorSuite`,覆盖 `fsm.json`、`fsm-managed.json`、`merge.json`,另外还校验导出过滤、导入校验,以及导入时丢弃旧版本的限定时长会话。
 
 ## 系统能力
 

@@ -39,4 +39,11 @@ struct VectorTests {
         suite.runExportAndImportChecks()
         assertClean(suite)
     }
+
+    @Test("导入时丢弃旧版本的限定时长会话")
+    func legacyImport() {
+        let suite = VectorSuite()
+        suite.runLegacyImportChecks()
+        assertClean(suite)
+    }
 }

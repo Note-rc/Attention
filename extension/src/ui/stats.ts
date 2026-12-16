@@ -5,12 +5,10 @@ import type { Session } from '@/core/types'
 /**
  * count: 打开次数(会话数)
  * minutes: 总使用分钟数
- * expired: 超时被拦截的次数
  */
 export interface Totals {
   count: number
   minutes: number
-  expired: number
 }
 
 /**
@@ -30,7 +28,7 @@ function durationMs(s: Session, now: number): number {
 }
 
 function emptyTotals(): Totals {
-  return { count: 0, minutes: 0, expired: 0 }
+  return { count: 0, minutes: 0 }
 }
 
 /** 汇总一组会话。进行中的会话按 now 计时 */
@@ -40,7 +38,6 @@ export function totalsOf(sessions: Session[], now: number): Totals {
   for (const s of sessions) {
     t.count++
     ms += durationMs(s, now)
-    if (s.status === 'expired') t.expired++
   }
   t.minutes = Math.round(ms / MINUTE_MS)
   return t

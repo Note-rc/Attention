@@ -1,4 +1,4 @@
-import { DAY_MS, EMERGENCY_LIMIT_PER_DAY, GOAL_MIN_LENGTH } from '@/core/constants'
+import { DAY_MS, GOAL_MIN_LENGTH } from '@/core/constants'
 import { allowedCheckInOptions, localDayKey, nextWakeAt, phaseOf, step, usedMs } from '@/core/fsm'
 import { deepEqual } from '@/core/deepEqual'
 import { mergeRules, mergeSessions, mergeSettings } from '@/core/merge'
@@ -16,14 +16,13 @@ import { isActiveRule, matchRuleTarget, resolveRuleForUrl } from '@/core/webTarg
 import { localeReady, t } from '@/i18n'
 import { buildDnrRules } from './dnr'
 import type {
-  BlockedInfo,
   GateInfo,
   GateOpenResult,
   OpFailure,
   PageState,
 } from './messages'
-import { buildPageUrl, parsePageParams, type PageName } from './pageUrl'
-import { dropLegacyRule, dropLegacySettings, loadState, migrateSession, saveState } from './storage'
+import { buildPageUrl, parsePageParams } from './pageUrl'
+import { dropLegacyRule, dropLegacySettings, isLegacySession, loadState, migrateSession, saveState } from './storage'
 import type { AppState, EngineDeps, TabInfo } from './types'
 import { isValidImportPayload, validateRuleDraft } from './validate'
 
@@ -81,7 +80,7 @@ export class Engine {
     return this.run((w) => structuredClone(w.state))
   }
 
-  /** 启动或唤醒时调用:结算到期事件,对账拦截规则与唤醒,并拦截当前停留在受控页面且不再放行的标签页 */
+  /** 启动或唤醒时调用:结算到期事件,对账守门规则与唤醒,并把当前停留在受控页面但没有会话的标签页送去守门页 */
   init(): Promise<void> {
     return this.run(async (w) => {
       const locked = (await this.deps.platform.isScreenLocked?.()) === true
@@ -101,52 +100,20 @@ export class Engine {
       if (!rule) return { decision: 'none' }
       const res = this.stepRule(w, rule, { type: 'open', at: w.now })
       const last = res.effects[res.effects.length - 1]
-      if (last?.type === 'block') return { decision: 'block', lockedUntil: res.runtime.lockedUntil ?? w.now }
       if (last?.type === 'allow') return { decision: 'allow' }
       return { decision: 'gate', info: this.gateInfo(w, rule) }
     })
   }
 
-  /** 拦截页需要的信息 */
-  blockedInfo(ruleId: string): Promise<BlockedInfo | null> {
-    return this.run((w) => {
-      const rule = w.state.rules.find((r) => r.id === ruleId && !r.deleted)
-      if (!rule) return null
-      const rt = w.state.runtime[ruleId]
-      const lockedUntil = rt?.lockedUntil !== undefined && rt.lockedUntil > w.now ? rt.lockedUntil : undefined
-      const today = localDayKey(w.now, this.deps.tzOffsetMin())
-      const used = rt?.emergencyDay === today ? (rt.emergencyUsed ?? 0) : 0
-      const last = [...w.state.sessions]
-        .filter((s) => s.ruleId === ruleId)
-        .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))[0]
-      return {
-        ruleName: rule.name,
-        lockedUntil,
-        strictness: rule.strictness,
-        emergencyLeft: Math.max(0, EMERGENCY_LIMIT_PER_DAY[rule.strictness] - used),
-        last: last
-          ? {
-              mode: last.mode,
-              goalText: last.goalText,
-              status: last.status,
-              startedAt: last.startedAt,
-              endedAt: last.endedAt,
-            }
-          : undefined,
-      }
-    })
-  }
-
-  /** 内容脚本询问:这个地址当前是否处于会话中,以及浮层该显示什么;若会话已失效且知道标签页 ID,顺带兜底拦截 */
+  /** 内容脚本询问:这个地址当前是否处于会话中,以及浮层该显示什么;若会话已失效且知道标签页 ID,顺带送去守门页 */
   pageState(url: string, tabId?: number): Promise<PageState | null> {
     return this.run((w) => {
       const rule = resolveRuleForUrl(w.state.rules, url)
       const rt = rule ? w.state.runtime[rule.id] : undefined
-      const locked = rt?.lockedUntil !== undefined && rt.lockedUntil > w.now
       const s = rt?.session
-      if (!rule || locked || !s || s.status !== 'active') {
+      if (!rule || !rt || !s || s.status !== 'active') {
         if (rule && tabId !== undefined) {
-          this.queueGuardTab(w, tabId, url, rule.id, locked ? 'blocked' : 'gate')
+          this.queueGuardTab(w, tabId, url, rule.id)
         }
         return null
       }
@@ -155,10 +122,8 @@ export class Engine {
       return {
         ruleId: rule.id,
         ruleName: rule.name,
-        mode: s.mode,
-        phase: phaseOf(rt, w.now),
+        phase: phaseOf(rt),
         now: w.now,
-        deadlineAt: s.deadlineAt,
         goalText: s.goalText,
         nextCheckInAt: s.nextCheckInAt,
         awaitingAnswerSince: s.awaitingAnswerSince,
@@ -173,18 +138,6 @@ export class Engine {
   // ---------------------------------------------------------------- 会话命令
 
   /** url: 这次要打开的网址,用来记录是哪个网站触发了会话(统计里展示),可为空 */
-  startTime(ruleId: string, durationMin: number, url?: string): Promise<{ ok: true } | Failure> {
-    return this.command(ruleId, (w, rule) =>
-      this.stepRule(w, rule, {
-        type: 'startTime',
-        at: w.now,
-        sessionId: this.deps.uuid(),
-        durationMin,
-        ...sessionTargetOf(rule, url),
-      }),
-    )
-  }
-
   startGoal(ruleId: string, goalText: string, intervalMin: number, url?: string): Promise<{ ok: true } | Failure> {
     return this.command(ruleId, (w, rule) =>
       this.stepRule(w, rule, {
@@ -206,20 +159,9 @@ export class Engine {
     return this.command(ruleId, (w, rule) => this.stepRule(w, rule, { type: 'finish', at: w.now, answer }))
   }
 
-  emergencyUnlock(ruleId: string, url?: string): Promise<{ ok: true } | Failure> {
-    return this.command(ruleId, (w, rule) =>
-      this.stepRule(w, rule, {
-        type: 'emergencyUnlock',
-        at: w.now,
-        sessionId: this.deps.uuid(),
-        ...sessionTargetOf(rule, url),
-      }),
-    )
-  }
-
   /**
    * 标签页、窗口焦点、发声或锁屏状态变化:同步“离开 / 返回”事件,给命中会话且正显示的标签页注入浮层,
-   * 并拦截当前仍停留在受控页面但已无有效会话(或已锁定)的标签页。
+   * 并把当前仍停留在受控页面但没有会话的标签页送去守门页。
    * 只有未锁屏且“在使用”的标签页(见 isTabInUse)才算该规则在场;锁屏或后台标签页不会让时间继续流逝。
    */
   tabsChanged(): Promise<void> {
@@ -261,20 +203,18 @@ export class Engine {
   }
 
   /**
-   * 兜底拦截:标签页地址变化后,如果命中了需要守门或已锁定的规则,就在这里送去守门页或拦截页。
+   * 兜底守门:标签页地址变化后,如果命中了需要守门的规则,就在这里送去守门页。
    * 重定向规则只对经过网络栈的主框架导航生效,会漏掉两类情况:
    * - 由 Service Worker 接管导航的网站(如 x.com),重定向规则不会被触发
    * - 单页应用内部的跳转(history.pushState),根本不发网络请求
-   * 映射与 buildDnrRules 保持一致:已锁定 → 拦截页;有进行中的会话 → 放行;其他 → 守门页。
+   * 映射与 buildDnrRules 保持一致:有进行中的会话 → 放行;其他 → 守门页。
    */
   guardTab(tabId: number, url: string): Promise<void> {
     return this.run((w) => {
       const rule = resolveRuleForUrl(w.state.rules, url)
       if (!rule) return
-      const rt = w.state.runtime[rule.id]
-      const locked = rt?.lockedUntil !== undefined && rt.lockedUntil > w.now
-      if (!locked && rt?.session?.status === 'active') return
-      this.queueGuardTab(w, tabId, url, rule.id, locked ? 'blocked' : 'gate')
+      if (w.state.runtime[rule.id]?.session?.status === 'active') return
+      this.queueGuardTab(w, tabId, url, rule.id)
     })
   }
 
@@ -366,9 +306,12 @@ export class Engine {
       if (!Array.isArray(rawRules) || !Array.isArray(rawSessions)) {
         return { ok: false, error: 'invalid_json' } as Failure
       }
-      // 旧版本导出的数据里可能带着已移除的冷静期字段和旧的会话状态,先迁移再整批校验
+      // 旧版本导出的数据里可能带着已移除的字段(冷静期、时长与锁定)和旧的会话状态,先迁移再整批校验;
+      // 旧版时间控制会话直接丢弃
       const rules = rawRules.map((r) => (typeof r === 'object' && r !== null ? dropLegacyRule(r as GuardRule) : r))
-      const sessions = rawSessions.map((s) => (typeof s === 'object' && s !== null ? migrateSession(s as Session) : s))
+      const sessions = rawSessions
+        .filter((s) => !isLegacySession(s))
+        .map((s) => (typeof s === 'object' && s !== null ? migrateSession(s as Session) : s))
       const settings =
         data.settings !== undefined && typeof data.settings === 'object' && data.settings !== null
           ? dropLegacySettings(data.settings as Settings)
@@ -462,8 +405,7 @@ export class Engine {
   private stepRule(w: Work, rule: GuardRule, event: FsmEvent): FsmResult {
     const prev = w.state.runtime[rule.id] ?? { ruleId: rule.id }
     const res = step(prev, rule, event, this.ctx(w))
-    const keep = res.runtime.session || res.runtime.lockedUntil !== undefined || res.runtime.emergencyDay
-    if (keep) {
+    if (res.runtime.session) {
       if (!deepEqual(prev, res.runtime)) {
         w.state.runtime[rule.id] = res.runtime
         w.dirty = true
@@ -487,19 +429,15 @@ export class Engine {
           w.state.sessions.push(e.session)
           w.dirty = true
           w.after.push(() => this.deps.platform.clearNotify(`checkin:${rule.id}`))
-          // 用户在页面里主动结束(回答完成/放弃、主动结束)时,把标签页带回守门页;
+          // 用户在页面里主动结束(回答完成/放弃、主动结束)时,守门页顶部提示“上一段已结束”;
           // 离开超过宽限期(如锁屏后)自动结束时也要把仍停留在受控页面的标签页带回守门页
           if (event.type === 'answer' || event.type === 'finish') {
-            const status = e.session.status
-            w.after.push(() => this.redirectTabs(w, rule, 'gate', { ended: status }))
-          } else if (e.session.status === 'ended') {
-            w.after.push(() => this.redirectTabs(w, rule, 'gate'))
+            w.after.push(() => this.redirectTabs(w, rule, { ended: 'ended' }))
+          } else {
+            w.after.push(() => this.redirectTabs(w, rule))
           }
           break
         }
-        case 'block':
-          if (e.reason === 'expired') w.after.push(() => this.redirectTabs(w, rule, 'blocked'))
-          break
         case 'promptCheckIn':
           w.after.push(() => this.deliverPrompt(w, rule))
           break
@@ -511,32 +449,30 @@ export class Engine {
 
   // ---------------------------------------------------------------- 内部:副作用
 
-  private queueGuardTab(w: Work, tabId: number, url: string, ruleId: string, page: PageName): void {
+  private queueGuardTab(w: Work, tabId: number, url: string, ruleId: string): void {
     w.after.push(async () => {
       // 排队期间标签页可能已经换了地址(比如重定向规则或 redirectTabs 已经生效),那就不用再处理
       const tab = (await this.deps.platform.listTabs()).find((t) => t.id === tabId)
       if (tab?.url !== url) return
-      const base = this.deps.platform.extensionUrl(`${page}.html`)
+      const base = this.deps.platform.extensionUrl('gate.html')
       await this.deps.platform.navigateTab(tabId, buildPageUrl(base, ruleId, url))
     })
   }
 
   /**
-   * 兜底拦截已打开但不再放行的标签页(如锁屏唤醒、宽限期结束或 Service Worker 重启后):
+   * 兜底把已打开但没有会话的标签页送去守门页(如锁屏唤醒、宽限期结束或 Service Worker 重启后):
    * DNR 规则只拦截新导航,不会影响已经加载好的标签页。
    * 只处理各窗口的当前标签页或正在发声的标签页,避免无谓刷新后台静默标签页;
    * 切到后台标签页时会触发 tabsChanged,届时再拦截。
    */
   private guardOpenTabs(w: Work, tabs: TabInfo[]): void {
-    const targets: Array<{ tabId: number; url: string; ruleId: string; page: PageName }> = []
+    const targets: Array<{ tabId: number; url: string; ruleId: string }> = []
     for (const tab of tabs) {
       if (!tab.url || (!tab.active && tab.audible !== true)) continue
       const rule = resolveRuleForUrl(w.state.rules, tab.url)
       if (!rule) continue
-      const rt = w.state.runtime[rule.id]
-      const locked = rt?.lockedUntil !== undefined && rt.lockedUntil > w.now
-      if (!locked && rt?.session?.status === 'active') continue
-      targets.push({ tabId: tab.id, url: tab.url, ruleId: rule.id, page: locked ? 'blocked' : 'gate' })
+      if (w.state.runtime[rule.id]?.session?.status === 'active') continue
+      targets.push({ tabId: tab.id, url: tab.url, ruleId: rule.id })
     }
     if (targets.length === 0) return
     w.after.push(async () => {
@@ -544,7 +480,7 @@ export class Engine {
       for (const item of targets) {
         const tab = current.find((t) => t.id === item.tabId)
         if (tab?.url !== item.url) continue
-        const base = this.deps.platform.extensionUrl(`${item.page}.html`)
+        const base = this.deps.platform.extensionUrl('gate.html')
         await this.deps.platform.navigateTab(item.tabId, buildPageUrl(base, item.ruleId, item.url))
       }
     })
@@ -553,15 +489,13 @@ export class Engine {
   private tabBelongsTo(w: Work, tab: TabInfo, rule: GuardRule): boolean {
     if (!tab.url) return false
     if (resolveRuleForUrl(w.state.rules, tab.url)?.id === rule.id) return true
-    // 守门页和拦截页属于对应规则的流程(开始会话后、跳回原地址前不应被当成“离开”)
-    for (const page of ['gate', 'blocked'] as const) {
-      const base = this.deps.platform.extensionUrl(`${page}.html`)
-      if (tab.url.startsWith(base)) {
-        try {
-          return parsePageParams(tab.url).ruleId === rule.id
-        } catch {
-          return false
-        }
+    // 守门页属于对应规则的流程(开始会话后、跳回原地址前不应被当成“离开”)
+    const base = this.deps.platform.extensionUrl('gate.html')
+    if (tab.url.startsWith(base)) {
+      try {
+        return parsePageParams(tab.url).ruleId === rule.id
+      } catch {
+        return false
       }
     }
     return false
@@ -572,13 +506,8 @@ export class Engine {
     return tabs.filter((t) => t.url && resolveRuleForUrl(w.state.rules, t.url)?.id === rule.id)
   }
 
-  private async redirectTabs(
-    w: Work,
-    rule: GuardRule,
-    page: PageName,
-    extra: Record<string, string> = {},
-  ): Promise<void> {
-    const base = this.deps.platform.extensionUrl(`${page}.html`)
+  private async redirectTabs(w: Work, rule: GuardRule, extra: Record<string, string> = {}): Promise<void> {
+    const base = this.deps.platform.extensionUrl('gate.html')
     for (const tab of await this.tabsOfRule(w, rule)) {
       await this.deps.platform.navigateTab(tab.id, buildPageUrl(base, rule.id, tab.url as string, extra))
     }
@@ -619,9 +548,6 @@ export class Engine {
     const first = rule.targets.find((t) => t.kind === 'web')
     return {
       ruleName: rule.name,
-      mode: rule.mode,
-      durationOptionsMin: rule.durationOptionsMin,
-      defaultDurationMin: rule.defaultDurationMin,
       checkInOptionsMin: allowedCheckInOptions(rule),
       defaultCheckInMin: rule.checkInIntervalMin,
       goalMinLength: GOAL_MIN_LENGTH,
@@ -657,11 +583,8 @@ export class Engine {
 
     if (w.dirty) await saveState(this.deps.store, w.state)
 
-    const pages = {
-      gate: this.deps.platform.extensionUrl('gate.html'),
-      blocked: this.deps.platform.extensionUrl('blocked.html'),
-    }
-    const dnr = buildDnrRules(w.state.rules, w.state.runtime, w.now, pages)
+    const pages = { gate: this.deps.platform.extensionUrl('gate.html') }
+    const dnr = buildDnrRules(w.state.rules, w.state.runtime, pages)
     const dnrJson = JSON.stringify(dnr)
     if (dnrJson !== this.lastDnr) {
       await this.deps.platform.setRedirectRules(dnr)

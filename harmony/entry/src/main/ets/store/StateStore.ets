@@ -1,5 +1,5 @@
 import { fileIo as fs } from '@kit.CoreFileKit'
-import { AppState } from '@focusgate/core'
+import { AppState, dropLegacyData } from '@focusgate/core'
 
 /**
  * 应用状态的本地持久化:整份 JSON 写到沙箱目录。
@@ -18,7 +18,8 @@ export class StateStore {
   }
 
   /**
-   * 读取已保存的状态;文件不存在或内容不是合法状态时返回 undefined
+   * 读取已保存的状态;文件不存在或内容不是合法状态时返回 undefined。
+   * 旧版本的限定时长会话与规则里的旧字段读入时直接丢弃(见 dropLegacyData),不做迁移。
    */
   load(): AppState | undefined {
     if (!fs.accessSync(this.path)) return undefined
@@ -27,6 +28,7 @@ export class StateStore {
       if (!Array.isArray(state.rules) || !Array.isArray(state.sessions)) return undefined
       if (state.runtime === undefined || state.settings === undefined) return undefined
       if (typeof state.deviceId !== 'string' || state.deviceId.length === 0) return undefined
+      dropLegacyData(state)
       return state
     } catch (err) {
       return undefined

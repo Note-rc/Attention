@@ -8,12 +8,14 @@ const DAY = 86400000
 // 2026-12-07 12:00 UTC
 const NOW = Date.UTC(2026, 11, 7, 12, 0, 0)
 
-function session(id: string, ruleId: string, startedAt: number, minutes: number, status: 'active' | 'ended' | 'expired' = 'ended'): Session {
+function session(id: string, ruleId: string, startedAt: number, minutes: number, status: 'active' | 'ended' = 'ended'): Session {
   const s: Session = {
     id: id,
     ruleId: ruleId,
-    mode: 'time',
     startedAt: startedAt,
+    goalText: '写完周报初稿',
+    checkInIntervalMin: 10,
+    nextCheckInAt: startedAt + 10 * MIN,
     checkIns: [],
     status: status,
     deviceId: 'dev-test',
@@ -35,14 +37,12 @@ export default function statsTest(): void {
       const t = totalsOf([], NOW)
       expect(t.count).assertEqual(0)
       expect(t.minutes).assertEqual(0)
-      expect(t.expired).assertEqual(0)
     })
 
-    it('汇总次数、分钟与超时拦截次数', 0, () => {
-      const t = totalsOf([session('a', 'r1', NOW - 3 * MIN, 10), session('b', 'r1', NOW - 2 * MIN, 5, 'expired')], NOW)
+    it('汇总次数与分钟', 0, () => {
+      const t = totalsOf([session('a', 'r1', NOW - 3 * MIN, 10), session('b', 'r1', NOW - 2 * MIN, 5)], NOW)
       expect(t.count).assertEqual(2)
       expect(t.minutes).assertEqual(15)
-      expect(t.expired).assertEqual(1)
     })
 
     it('扣除离开的时间;进行中的会话按 now 计时', 0, () => {
@@ -58,12 +58,6 @@ export default function statsTest(): void {
       const half = session('b', 'r1', NOW, 0)
       half.endedAt = NOW + 90000
       expect(totalsOf([half], NOW).minutes).assertEqual(2)
-    })
-
-    it('按使用量计时的会话按额度封顶', 0, () => {
-      const s = session('a', 'r1', NOW - 60 * MIN, 50, 'expired')
-      s.usageQuotaMin = 5
-      expect(totalsOf([s], NOW).minutes).assertEqual(5)
     })
   })
 

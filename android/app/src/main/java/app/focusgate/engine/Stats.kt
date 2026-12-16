@@ -3,19 +3,16 @@ package app.focusgate.engine
 import app.focusgate.core.DAY_MS
 import app.focusgate.core.MINUTE_MS
 import app.focusgate.core.Session
-import app.focusgate.core.SessionStatus
 import app.focusgate.core.localDayKey
 import app.focusgate.core.usedMs
 
 /**
  * count: 打开次数(会话数)
  * minutes: 总使用分钟数
- * expired: 超时被拦截的次数
  */
 data class Totals(
     val count: Int = 0,
     val minutes: Int = 0,
-    val expired: Int = 0,
 )
 
 /**
@@ -32,13 +29,11 @@ private fun durationMs(s: Session, now: Long): Long = usedMs(s, now)
 fun totalsOf(sessions: List<Session>, now: Long): Totals {
     var count = 0
     var ms = 0L
-    var expired = 0
     for (s in sessions) {
         count++
         ms += durationMs(s, now)
-        if (s.status == SessionStatus.EXPIRED) expired++
     }
-    return Totals(count, Math.round(ms.toDouble() / MINUTE_MS).toInt(), expired)
+    return Totals(count, Math.round(ms.toDouble() / MINUTE_MS).toInt())
 }
 
 /** 最近 days 天(含今天)每天的使用情况,按日期从早到晚排列,没有数据的日期补零 */

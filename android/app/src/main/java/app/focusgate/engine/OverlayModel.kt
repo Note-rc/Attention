@@ -1,20 +1,16 @@
 package app.focusgate.engine
 
 import app.focusgate.core.CheckInAnswer
-import app.focusgate.core.SessionMode
 import app.focusgate.core.SessionStatus
 import app.focusgate.core.resolveRuleForPackage
 import app.focusgate.data.AppState
 
 /** 角标显示的倒计时含义 */
 enum class BadgeKind {
-    /** 时间控制:距离到期还剩多久 */
-    TIME_LEFT,
-
-    /** 计划目标:距离下一次询问还有多久 */
+    /** 距离下一次询问还有多久 */
     NEXT_CHECK_IN,
 
-    /** 计划目标:询问已弹出,等待回答 */
+    /** 询问已弹出,等待回答 */
     AWAITING,
 }
 
@@ -23,14 +19,14 @@ enum class BadgeKind {
  * ruleName: 规则名称
  * kind: 倒计时含义
  * targetAt: 倒计时的目标时间戳,AWAITING 时为空
- * goalText: 计划目标的目标文本
+ * goalText: 本次目标文本
  */
 data class Badge(
     val ruleId: String,
     val ruleName: String,
     val kind: BadgeKind,
     val targetAt: Long?,
-    val goalText: String?,
+    val goalText: String,
 )
 
 /**
@@ -69,12 +65,8 @@ fun overlayModelFor(state: AppState, foregroundPackage: String?, isProtected: (S
     val s = state.runtime[rule.id]?.session ?: return null
     if (s.status != SessionStatus.ACTIVE) return null
 
-    if (s.mode == SessionMode.TIME) {
-        return OverlayModel(Badge(rule.id, rule.name, BadgeKind.TIME_LEFT, s.deadlineAt, null), null)
-    }
-
     val awaiting = s.awaitingAnswerSince
-    val goal = s.goalText ?: ""
+    val goal = s.goalText
     if (awaiting == null) {
         return OverlayModel(Badge(rule.id, rule.name, BadgeKind.NEXT_CHECK_IN, s.nextCheckInAt, goal), null)
     }

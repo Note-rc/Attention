@@ -1,8 +1,6 @@
 import {
   CHECKIN_OPTIONS_MIN,
   CHECKIN_REPROMPT_MS,
-  EMERGENCY_LIMIT_PER_DAY,
-  EMERGENCY_UNLOCK_MIN,
   ESCALATE_MIN_INTERVAL_MIN,
   GOAL_MIN_LENGTH,
   MINUTE_MS,
@@ -27,7 +25,7 @@ export function localDayKey(at: number, tzOffsetMin: number): string {
   return new Date(at + tzOffsetMin * MINUTE_MS).toISOString().slice(0, 10)
 }
 
-/** 目标会话允许的询问间隔档位:候选档位中不大于上限的值,加上上限本身 */
+/** 允许的询问间隔档位:候选档位中不大于上限的值,加上上限本身 */
 export function allowedCheckInOptions(rule: GuardRule): number[] {
   const cap = rule.checkInIntervalMin
   const set = new Set<number>(CHECKIN_OPTIONS_MIN.filter((v) => v <= cap))
@@ -49,14 +47,8 @@ function touch(session: Session, at: number, ctx: FsmContext): Session {
   return { ...session, updatedAt: at, deviceId: ctx.deviceId }
 }
 
-function finish(
-  session: Session,
-  status: Session['status'],
-  endedAt: number,
-  at: number,
-  ctx: FsmContext,
-): Session {
-  return touch({ ...omit(session, 'awaitingAnswerSince'), status, endedAt }, at, ctx)
+function finish(session: Session, endedAt: number, at: number, ctx: FsmContext): Session {
+  return touch({ ...omit(session, 'awaitingAnswerSince'), status: 'ended', endedAt }, at, ctx)
 }
 
 /** 会话里记录触发它的目标,没有时不写字段(保持与旧数据同形) */
@@ -72,7 +64,7 @@ function withoutSession(rt: RuleRuntime): RuleRuntime {
 }
 
 function newSession(
-  base: Pick<Session, 'id' | 'ruleId' | 'mode' | 'startedAt'> & Partial<Session>,
+  base: Pick<Session, 'id' | 'ruleId' | 'startedAt' | 'goalText' | 'checkInIntervalMin' | 'nextCheckInAt'> & Partial<Session>,
   ctx: FsmContext,
 ): Session {
   return {
@@ -88,19 +80,14 @@ function newSession(
 
 /**
  * 回到目标:清除离开标记,把离开的时长记入 awayMs。
- * 离开的这段时间不算使用时间,所以会话的计时整体顺延:时间控制顺延到期时间,
- * 目标会话顺延下一次询问和重复提醒的起点。
+ * 离开的这段时间不算使用时间,所以会话的计时整体顺延:下一次询问和重复提醒的起点都后移。
  */
 function resume(s: Session, at: number, ctx: FsmContext): Session {
   if (s.leftAt === undefined) return s
   const away = Math.max(0, at - s.leftAt)
   const next: Session = { ...omit(s, 'leftAt'), awayMs: (s.awayMs ?? 0) + away }
-  if (s.mode === 'time') {
-    if (s.deadlineAt !== undefined) next.deadlineAt = s.deadlineAt + away
-  } else {
-    if (s.nextCheckInAt !== undefined) next.nextCheckInAt = s.nextCheckInAt + away
-    if (s.awaitingAnswerSince !== undefined) next.awaitingAnswerSince = s.awaitingAnswerSince + away
-  }
+  next.nextCheckInAt = s.nextCheckInAt + away
+  if (s.awaitingAnswerSince !== undefined) next.awaitingAnswerSince = s.awaitingAnswerSince + away
   return touch(next, at, ctx)
 }
 
@@ -125,49 +112,22 @@ function settle(
   const s = rt.session
 
   if (s && s.status === 'active') {
-    const leaveEnd = s.leftAt !== undefined ? s.leftAt + rule.graceLeaveSec * 1000 : Infinity
-
-    if (s.mode === 'time') {
-      if (s.leftAt !== undefined) {
-        // 离开期间时间暂停,不会到期;只有宽限期结束会让会话结束,结束时刻是离开的那一刻
-        if (leaveEnd <= at) {
-          rt = withoutSession(rt)
-          effects.push({ type: 'sessionEnded', session: finish(s, 'ended', s.leftAt, at, ctx) })
-        }
-      } else {
-        const deadline = s.deadlineAt ?? Infinity
-        if (deadline <= at) {
-          rt = withoutSession(rt)
-          if (rule.lockoutMin > 0) {
-            rt = { ...rt, lockedUntil: deadline + rule.lockoutMin * MINUTE_MS }
-          } else {
-            rt = omit(rt, 'lockedUntil')
-          }
-          effects.push({ type: 'sessionEnded', session: finish(s, 'expired', deadline, at, ctx) })
-          effects.push({ type: 'block', reason: 'expired' })
-        }
-      }
-    } else if (s.leftAt !== undefined) {
+    if (s.leftAt !== undefined) {
       // 离开期间询问计时暂停;宽限期结束会话就结束,结束时刻是离开的那一刻
+      const leaveEnd = s.leftAt + rule.graceLeaveSec * 1000
       if (leaveEnd <= at) {
         rt = withoutSession(rt)
-        effects.push({ type: 'sessionEnded', session: finish(s, 'ended', s.leftAt, at, ctx) })
+        effects.push({ type: 'sessionEnded', session: finish(s, s.leftAt, at, ctx) })
       }
-    } else {
-      const nextCheckInAt = s.nextCheckInAt ?? Infinity
-      if (s.awaitingAnswerSince === undefined && at >= nextCheckInAt) {
-        rt = { ...rt, session: touch({ ...s, awaitingAnswerSince: at }, at, ctx) }
-        effects.push({ type: 'promptCheckIn' })
-      } else if (s.awaitingAnswerSince !== undefined && at - s.awaitingAnswerSince >= CHECKIN_REPROMPT_MS) {
-        rt = { ...rt, session: touch({ ...s, awaitingAnswerSince: at }, at, ctx) }
-        effects.push({ type: 'promptCheckIn' })
-      }
+    } else if (s.awaitingAnswerSince === undefined && at >= s.nextCheckInAt) {
+      rt = { ...rt, session: touch({ ...s, awaitingAnswerSince: at }, at, ctx) }
+      effects.push({ type: 'promptCheckIn' })
+    } else if (s.awaitingAnswerSince !== undefined && at - s.awaitingAnswerSince >= CHECKIN_REPROMPT_MS) {
+      rt = { ...rt, session: touch({ ...s, awaitingAnswerSince: at }, at, ctx) }
+      effects.push({ type: 'promptCheckIn' })
     }
   }
 
-  if (rt.lockedUntil !== undefined && at >= rt.lockedUntil) {
-    rt = omit(rt, 'lockedUntil')
-  }
   return { runtime: rt, effects }
 }
 
@@ -187,54 +147,29 @@ export function step(
     runtime: rt,
     effects: [...effects, { type: 'rejected', reason }],
   })
-  const isLocked = rt.lockedUntil !== undefined && rt.lockedUntil > at
 
   switch (event.type) {
     case 'tick':
       return { runtime: rt, effects }
 
     case 'open': {
-      const kept = effects.filter((e) => e.type !== 'block')
-      if (isLocked) return { runtime: rt, effects: [...kept, { type: 'block', reason: 'lockout' }] }
       if (rt.session) {
         if (rt.session.leftAt !== undefined) {
           rt = { ...rt, session: resume(rt.session, at, ctx) }
         }
-        return { runtime: rt, effects: [...kept, { type: 'allow' }] }
+        return { runtime: rt, effects: [...effects, { type: 'allow' }] }
       }
-      return { runtime: rt, effects: [...kept, { type: 'gate' }] }
-    }
-
-    case 'startTime': {
-      if (isLocked) return reject('locked')
-      if (rt.session) return reject('session_active')
-      if (rule.mode === 'goal') return reject('mode_not_allowed')
-      if (!rule.durationOptionsMin.includes(event.durationMin)) return reject('invalid_duration')
-      const session = newSession(
-        {
-          id: event.sessionId,
-          ruleId: rule.id,
-          mode: 'time',
-          startedAt: at,
-          ...targetFields(event),
-          deadlineAt: at + event.durationMin * MINUTE_MS,
-        },
-        ctx,
-      )
-      return { runtime: { ...rt, session }, effects: [...effects, { type: 'allow' }] }
+      return { runtime: rt, effects: [...effects, { type: 'gate' }] }
     }
 
     case 'startGoal': {
-      if (isLocked) return reject('locked')
       if (rt.session) return reject('session_active')
-      if (rule.mode === 'time') return reject('mode_not_allowed')
       if (goalLength(event.goalText) < GOAL_MIN_LENGTH) return reject('goal_too_short')
       if (!allowedCheckInOptions(rule).includes(event.intervalMin)) return reject('invalid_interval')
       const session = newSession(
         {
           id: event.sessionId,
           ruleId: rule.id,
-          mode: 'goal',
           startedAt: at,
           ...targetFields(event),
           goalText: event.goalText.trim(),
@@ -248,12 +183,12 @@ export function step(
 
     case 'answer': {
       const s = rt.session
-      if (!s || s.mode !== 'goal' || s.awaitingAnswerSince === undefined) return reject('no_prompt')
+      if (!s || s.awaitingAnswerSince === undefined) return reject('no_prompt')
       const checkIns = [...s.checkIns, { at, answer: event.answer }]
       const base: Session = { ...omit(s, 'awaitingAnswerSince'), checkIns }
 
       if (event.answer === 'done' || event.answer === 'giveUp') {
-        const ended = finish(base, 'ended', at, at, ctx)
+        const ended = finish(base, at, at, ctx)
         return {
           runtime: withoutSession(rt),
           effects: [...effects, { type: 'sessionEnded', session: ended }],
@@ -262,7 +197,7 @@ export function step(
 
       let streak = 0
       for (let i = checkIns.length - 1; i >= 0 && checkIns[i].answer === 'notYet'; i--) streak++
-      let interval = s.checkInIntervalMin ?? rule.checkInIntervalMin
+      let interval = s.checkInIntervalMin
       const out: FsmEffect[] = [...effects]
       if (streak >= rule.maxNotDoneCount) {
         out.push({ type: 'suggestLeave' })
@@ -278,10 +213,10 @@ export function step(
 
     case 'finish': {
       const s = rt.session
-      if (!s || s.mode !== 'goal') return reject('no_goal_session')
+      if (!s) return reject('no_goal_session')
       return {
         runtime: withoutSession(rt),
-        effects: [...effects, { type: 'sessionEnded', session: finish(s, 'ended', at, at, ctx) }],
+        effects: [...effects, { type: 'sessionEnded', session: finish(s, at, at, ctx) }],
       }
     }
 
@@ -300,58 +235,23 @@ export function step(
       }
       return { runtime: rt, effects }
     }
-
-    case 'emergencyUnlock': {
-      const limit = EMERGENCY_LIMIT_PER_DAY[rule.strictness]
-      if (limit === 0) return reject('emergency_not_allowed')
-      if (rt.lockedUntil === undefined) return reject('not_locked')
-      const today = localDayKey(at, ctx.tzOffsetMin)
-      const used = rt.emergencyDay === today ? (rt.emergencyUsed ?? 0) : 0
-      if (used >= limit) return reject('emergency_limit')
-      const session = newSession(
-        {
-          id: event.sessionId,
-          ruleId: rule.id,
-          mode: 'time',
-          startedAt: at,
-          ...targetFields(event),
-          deadlineAt: at + EMERGENCY_UNLOCK_MIN * MINUTE_MS,
-          emergency: true,
-        },
-        ctx,
-      )
-      rt = { ...omit(rt, 'lockedUntil'), session, emergencyDay: today, emergencyUsed: used + 1 }
-      return { runtime: rt, effects: [...effects, { type: 'allow' }] }
-    }
   }
 }
 
 /** 下一次需要唤醒的时间戳,没有则返回 null */
 export function nextWakeAt(runtime: RuleRuntime, rule: GuardRule): number | null {
-  const candidates: number[] = []
   const s = runtime.session
-  if (s && s.status === 'active') {
-    if (s.mode === 'time') {
-      // 离开期间时间暂停,不会到期
-      if (s.deadlineAt !== undefined && s.leftAt === undefined) candidates.push(s.deadlineAt)
-    } else if (s.leftAt === undefined) {
-      // 离开期间询问计时暂停
-      if (s.awaitingAnswerSince !== undefined) candidates.push(s.awaitingAnswerSince + CHECKIN_REPROMPT_MS)
-      else if (s.nextCheckInAt !== undefined) candidates.push(s.nextCheckInAt)
-    }
-    if (s.leftAt !== undefined) candidates.push(s.leftAt + rule.graceLeaveSec * 1000)
-  }
-  if (runtime.lockedUntil !== undefined) candidates.push(runtime.lockedUntil)
-  return candidates.length === 0 ? null : Math.min(...candidates)
+  if (!s || s.status !== 'active') return null
+  // 离开期间询问计时暂停,只等宽限期结束
+  if (s.leftAt !== undefined) return s.leftAt + rule.graceLeaveSec * 1000
+  return s.awaitingAnswerSince !== undefined ? s.awaitingAnswerSince + CHECKIN_REPROMPT_MS : s.nextCheckInAt
 }
 
-/** 运行态在 at 时刻对应的界面状态,供界面展示 */
-export type RuntimePhase = 'idle' | 'timeSession' | 'goalSession' | 'checkIn' | 'blocked'
+/** 运行态对应的界面状态,供界面展示 */
+export type RuntimePhase = 'idle' | 'goalSession' | 'checkIn'
 
-export function phaseOf(runtime: RuleRuntime, at: number): RuntimePhase {
-  if (runtime.lockedUntil !== undefined && runtime.lockedUntil > at) return 'blocked'
+export function phaseOf(runtime: RuleRuntime): RuntimePhase {
   const s = runtime.session
   if (!s || s.status !== 'active') return 'idle'
-  if (s.mode === 'time') return 'timeSession'
   return s.awaitingAnswerSince !== undefined ? 'checkIn' : 'goalSession'
 }

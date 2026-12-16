@@ -2,7 +2,6 @@ package app.focusgate
 
 import app.focusgate.core.MINUTE_MS
 import app.focusgate.core.Session
-import app.focusgate.core.SessionMode
 import app.focusgate.core.SessionStatus
 import app.focusgate.engine.perTargetTotals
 import app.focusgate.engine.targetNameOf
@@ -17,17 +16,18 @@ private fun session(
     minutes: Int,
     targetValue: String?,
     targetLabel: String?,
-    status: SessionStatus = SessionStatus.EXPIRED,
+    status: SessionStatus = SessionStatus.ENDED,
 ): Session {
     val start = NOW - 60 * MINUTE_MS
     return Session(
         id = id,
         ruleId = "r1",
-        mode = SessionMode.TIME,
         status = status,
         startedAt = start,
         endedAt = start + minutes * MINUTE_MS,
-        deadlineAt = start + minutes * MINUTE_MS,
+        goalText = "写完周报初稿",
+        checkInIntervalMin = 15,
+        nextCheckInAt = start + 15 * MINUTE_MS,
         deviceId = "dev",
         updatedAt = start,
         targetValue = targetValue,

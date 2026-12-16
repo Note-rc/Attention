@@ -4,8 +4,6 @@ import { findTargetOwner, normalizeWebInput } from '@/core/webTarget'
 export type ValidationError =
   | 'name_empty'
   | 'name_too_long'
-  | 'duration_options_invalid'
-  | 'lockout_invalid'
   | 'interval_invalid'
   | 'grace_invalid'
   | 'max_not_done_invalid'
@@ -26,17 +24,12 @@ export type ValidateResult =
 const isInt = (n: unknown, min: number, max: number): n is number =>
   typeof n === 'number' && Number.isInteger(n) && n >= min && n <= max
 
-/** 校验并规范化规则草稿:档位去重排序,默认时长落在档位内,网站目标重新规范化并检查冲突 */
+/** 校验并规范化规则草稿:网站目标重新规范化并检查冲突 */
 export function validateRuleDraft(draft: GuardRule, allRules: GuardRule[]): ValidateResult {
   const name = draft.name.trim()
   if (name === '') return { ok: false, error: 'name_empty' }
   if ([...name].length > 30) return { ok: false, error: 'name_too_long' }
 
-  const options = [...new Set(draft.durationOptionsMin)].sort((a, b) => a - b)
-  if (options.length === 0 || !options.every((n) => isInt(n, 1, 1440))) {
-    return { ok: false, error: 'duration_options_invalid' }
-  }
-  if (!isInt(draft.lockoutMin, 0, 1440)) return { ok: false, error: 'lockout_invalid' }
   if (!isInt(draft.checkInIntervalMin, 1, 120)) return { ok: false, error: 'interval_invalid' }
   if (!isInt(draft.graceLeaveSec, 0, 3600)) return { ok: false, error: 'grace_invalid' }
   if (!isInt(draft.maxNotDoneCount, 1, 20)) return { ok: false, error: 'max_not_done_invalid' }
@@ -60,21 +53,11 @@ export function validateRuleDraft(draft: GuardRule, allRules: GuardRule[]): Vali
     targets.push({ ...t, label: t.label ?? t.value })
   }
 
-  const defaultDurationMin = options.includes(draft.defaultDurationMin)
-    ? draft.defaultDurationMin
-    : (options.filter((n) => n <= draft.defaultDurationMin).pop() ?? options[0])
-
-  return {
-    ok: true,
-    rule: { ...draft, name, targets, durationOptionsMin: options, defaultDurationMin },
-  }
+  return { ok: true, rule: { ...draft, name, targets } }
 }
 
-const VALID_MODES = new Set(['time', 'goal', 'ask'])
-const VALID_STRICTNESS = new Set(['none', 'friction', 'relaxed'])
 const VALID_TARGET_KINDS = new Set(['web', 'android', 'ios', 'harmony'])
-const VALID_SESSION_MODES = new Set(['time', 'goal'])
-const VALID_SESSION_STATUSES = new Set(['active', 'ended', 'expired'])
+const VALID_SESSION_STATUSES = new Set(['active', 'ended'])
 const VALID_ANSWERS = new Set(['done', 'notYet', 'giveUp'])
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -100,12 +83,6 @@ function isValidImportedRule(raw: unknown): raw is GuardRule {
     const trimmed = raw.name.trim()
     if (trimmed === '' || [...trimmed].length > 30) return false
   }
-  if (typeof raw.mode !== 'string' || !VALID_MODES.has(raw.mode)) return false
-  if (typeof raw.strictness !== 'string' || !VALID_STRICTNESS.has(raw.strictness)) return false
-  if (!Array.isArray(raw.durationOptionsMin) || raw.durationOptionsMin.length === 0) return false
-  if (!raw.durationOptionsMin.every((n) => isInt(n, 1, 1440))) return false
-  if (!isInt(raw.defaultDurationMin, 1, 1440)) return false
-  if (!isInt(raw.lockoutMin, 0, 1440)) return false
   if (!isInt(raw.checkInIntervalMin, 1, 120)) return false
   if (!isInt(raw.graceLeaveSec, 0, 3600)) return false
   if (!isInt(raw.maxNotDoneCount, 1, 20)) return false
@@ -121,7 +98,7 @@ function isValidImportedRule(raw: unknown): raw is GuardRule {
 function isValidImportedSession(raw: unknown): boolean {
   if (!isRecord(raw) || !isValidSyncMeta(raw)) return false
   if (!isNonEmptyStr(raw.id) || !isNonEmptyStr(raw.ruleId)) return false
-  if (typeof raw.mode !== 'string' || !VALID_SESSION_MODES.has(raw.mode)) return false
+  if (typeof raw.goalText !== 'string') return false
   if (typeof raw.status !== 'string' || !VALID_SESSION_STATUSES.has(raw.status)) return false
   if (!isFiniteNum(raw.startedAt)) return false
   if (!Array.isArray(raw.checkIns)) return false

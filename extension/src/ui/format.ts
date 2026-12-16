@@ -46,7 +46,6 @@ export function statusLabel(status: SessionStatus): string {
 export const STATUS_BADGE: Record<SessionStatus, string> = {
   active: 'badge-primary',
   ended: 'badge-ok',
-  expired: 'badge-warn',
 }
 
 /** 网址取主机和路径,用于简短展示 */

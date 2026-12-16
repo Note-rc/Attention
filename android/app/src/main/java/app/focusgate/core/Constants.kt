@@ -12,7 +12,6 @@ const val GOAL_MIN_LENGTH = 2
 val CHECKIN_OPTIONS_MIN = listOf(5, 10, 15, 30)
 const val CHECKIN_REPROMPT_MS = 120_000L
 const val ESCALATE_MIN_INTERVAL_MIN = 1
-const val EMERGENCY_UNLOCK_MIN = 5
 
 /** 跨端兼容的默认离开宽限秒数;Android 运行时不使用它,改用 [AWAY_CLOSE_GRACE_MS] */
 const val DEFAULT_GRACE_LEAVE_SEC = 600
@@ -23,13 +22,6 @@ const val DEFAULT_GRACE_LEAVE_SEC = 600
  */
 const val AWAY_CLOSE_GRACE_MIN = 3
 const val AWAY_CLOSE_GRACE_MS = AWAY_CLOSE_GRACE_MIN * MINUTE_MS
-
-/** 各绕过强度每天允许的紧急解锁次数 */
-fun emergencyLimitPerDay(strictness: Strictness): Int = when (strictness) {
-    Strictness.NONE -> 0
-    Strictness.FRICTION -> 1
-    Strictness.RELAXED -> 3
-}
 
 /** 全应用统一的 JSON 配置:与 Chrome 端导出格式互通,忽略未知字段,空值不写出 */
 val FocusJson: Json = Json {

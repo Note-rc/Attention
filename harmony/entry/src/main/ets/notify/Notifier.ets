@@ -12,8 +12,8 @@ export const WANT_PARAM_RULE: string = 'fgRuleId'
 /** 触发通知的守护策略名;点击后据此找到对应会话,没有则为空串 */
 export const WANT_PARAM_STRATEGY: string = 'fgStrategy'
 
-/** 通知点击后应进入的页面:blocked 到期拦截页,checkIn 目标询问页 */
-export type NotifyAction = 'blocked' | 'checkIn' | 'none'
+/** 通知点击后应进入的页面:checkIn 目标询问页,none 不进入特定页面(实验用) */
+export type NotifyAction = 'checkIn' | 'none'
 
 function failText(err: Error): string {
   const code = (err as BusinessError).code

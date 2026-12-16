@@ -2,10 +2,8 @@ import type { GuardRule } from '@/core/types'
 import { send } from '@/engine/messages'
 import type { AppState } from '@/engine/types'
 import { t } from '@/i18n'
-import { modeLabel, ruleSummary } from '@/ui/describe'
+import { ruleSummary } from '@/ui/describe'
 import { errorText } from '@/ui/errors'
-import { formatCountdown } from '@/ui/format'
-import { useNow } from '@/ui/hooks'
 import { requestHostAccess, useMissingHosts } from '@/ui/permissions'
 import T from '@/ui/T'
 
@@ -27,7 +25,6 @@ const hostsOf = (rule: GuardRule): string[] => [
 ]
 
 export default function RulesPanel({ state, onEdit, onNew, notify }: Props) {
-  const now = useNow(1000)
   const rules = state.rules.filter((r) => !r.deleted)
   // 导入数据、或在浏览器里撤销了权限后,规则还在但拦截不会生效,需要提醒重新授权
   const missing = useMissingHosts(rules.filter((r) => r.enabled).flatMap(hostsOf))
@@ -87,15 +84,12 @@ export default function RulesPanel({ state, onEdit, onNew, notify }: Props) {
       {rules.map((rule) => {
         const runtime = state.runtime[rule.id]
         const live = runtime?.session?.status === 'active'
-        const lockedUntil = runtime?.lockedUntil !== undefined && runtime.lockedUntil > now ? runtime.lockedUntil : undefined
         return (
           <div key={rule.id} className={`panel rule-card ${rule.enabled ? '' : 'disabled'}`}>
             <div className="row-between">
               <div className="row wrap">
                 <span className="rule-title">{rule.name}</span>
-                <span className="badge badge-primary">{modeLabel(rule.mode)}</span>
                 {live && <span className="badge badge-ok">{t('rules.live')}</span>}
-                {lockedUntil !== undefined && <span className="badge badge-warn">{t('rules.lockedBadge', { t: formatCountdown(lockedUntil - now) })}</span>}
                 {!rule.enabled && <span className="badge">{t('rules.disabledBadge')}</span>}
               </div>
               <label className="switch" title={t(rule.enabled ? 'rules.toggleDisable' : 'rules.toggleEnable')}>

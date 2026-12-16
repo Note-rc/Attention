@@ -62,15 +62,15 @@ export default class GuardExtension extends TimeGuardExtensionAbility {
   }
 
   /**
-   * 会话策略生效时发一条"时间到了 / 确认进度"通知。用户在设置里关闭通知时不发(读旁路文件,不解析 state.json)。
+   * 会话策略生效时发一条"确认进度"通知。用户在设置里关闭通知时不发(读旁路文件,不解析 state.json)。
    * 返回通知结果,没有发起时返回 undefined
    */
   private notifyForSession(context: common.Context, store: InboxStore, name: string): Promise<string> | undefined {
     const action: NoticeAction | undefined = noticeActionOf(name)
     if (action === undefined || !store.notifyEnabled()) return undefined
     const resources = context.resourceManager
-    const title = resources.getStringSync(action === 'blocked' ? $r('app.string.notify_time_up_title').id : $r('app.string.notify_checkin_title').id)
-    const text = resources.getStringSync(action === 'blocked' ? $r('app.string.notify_time_up_text').id : $r('app.string.notify_checkin_text').id)
+    const title = resources.getStringSync($r('app.string.notify_checkin_title').id)
+    const text = resources.getStringSync($r('app.string.notify_checkin_text').id)
     return publishAlert(noticeIdOf(name), title, text, action, '', name)
   }
 

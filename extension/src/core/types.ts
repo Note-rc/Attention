@@ -30,40 +30,27 @@ export interface GuardTarget {
   addedAt: number
 }
 
-export type RuleMode = 'time' | 'goal' | 'ask'
-export type Strictness = 'none' | 'friction' | 'relaxed'
-
 /**
  * id: 规则唯一标识
  * name: 规则名称,如“短视频”“资讯”
  * targets: 受控目标列表,同一规则下的多个目标共用同一套设置
  * enabled: 是否启用
- * mode: 守门模式(time 时间控制 / goal 计划目标 / ask 每次询问)
- * defaultDurationMin: 时间控制守门页默认选中的时长(分钟),仅影响默认选项
- * durationOptionsMin: 时间控制可选的时长档位(分钟),最大值即时长上限
- * lockoutMin: 超时后的锁定时长(分钟),0 表示仅拦截当次
- * checkInIntervalMin: 计划目标询问间隔的上限(分钟),守门页只能选不大于它的档位
+ * checkInIntervalMin: 目标询问间隔的上限(分钟),守门页只能选不大于它的档位
  * graceLeaveSec: 离开目标后会话保留的宽限秒数;离开期间会话暂停,回来接着算,超过才结束
  * maxNotDoneCount: 连续“还没完成”达到多少次后升级提醒
- * strictness: 绕过强度(none 无法绕过 / friction 摩擦解锁 / relaxed 宽松)
  */
 export interface GuardRule extends SyncMeta {
   id: string
   name: string
   targets: GuardTarget[]
   enabled: boolean
-  mode: RuleMode
-  defaultDurationMin: number
-  durationOptionsMin: number[]
-  lockoutMin: number
   checkInIntervalMin: number
   graceLeaveSec: number
   maxNotDoneCount: number
-  strictness: Strictness
 }
 
 export type CheckInAnswer = 'done' | 'notYet' | 'giveUp'
-export type SessionStatus = 'active' | 'ended' | 'expired'
+export type SessionStatus = 'active' | 'ended'
 
 /**
  * at: 回答时间戳
@@ -77,38 +64,32 @@ export interface CheckInRecord {
 /**
  * id: 会话唯一标识
  * ruleId: 所属规则
- * mode: 本次会话模式
  * startedAt: 开始时间戳
- * targetValue: 触发本次会话的目标(域名或包名),旧数据没有
- * targetLabel: 触发目标的展示名(网站为域名,应用为应用名),旧数据没有
+ * targetValue: 触发本次会话的目标(域名或包名),事件没带时没有
+ * targetLabel: 触发目标的展示名(网站为域名,应用为应用名),事件没带时没有
  * endedAt: 结束时间戳(进行中为空)
- * deadlineAt: 时间控制的到期时间戳(目标模式为空);只在使用时流逝,离开期间暂停,返回时顺延
  * goalText: 本次目标文本
  * checkInIntervalMin: 当前询问间隔(分钟),升级提醒时会被缩短
  * nextCheckInAt: 下一次询问时间戳
  * awaitingAnswerSince: 已弹出询问、正在等待回答的起始时间戳,未询问时为空
  * leftAt: 用户离开目标的时间戳,在目标内时为空
  * awayMs: 已经回来的离开累计时长(毫秒),统计使用时长时要扣掉;从没离开过为空
- * emergency: 是否为紧急解锁产生的会话
  * checkIns: 询问记录(时间与回答)
- * status: 会话状态(active 进行中 / ended 用户自己结束 / expired 时间到被拦截)
+ * status: 会话状态(active 进行中 / ended 已结束)
  */
 export interface Session extends SyncMeta {
   id: string
   ruleId: string
-  mode: 'time' | 'goal'
   startedAt: number
   targetValue?: string
   targetLabel?: string
   endedAt?: number
-  deadlineAt?: number
-  goalText?: string
-  checkInIntervalMin?: number
-  nextCheckInAt?: number
+  goalText: string
+  checkInIntervalMin: number
+  nextCheckInAt: number
   awaitingAnswerSince?: number
   leftAt?: number
   awayMs?: number
-  emergency?: boolean
   checkIns: CheckInRecord[]
   status: SessionStatus
 }
@@ -116,16 +97,10 @@ export interface Session extends SyncMeta {
 /**
  * ruleId: 所属规则
  * session: 进行中的会话,没有则为空
- * lockedUntil: 锁定截止时间戳,未锁定为空
- * emergencyDay: 紧急解锁计数所属的本地日(YYYY-MM-DD)
- * emergencyUsed: 当日已用紧急解锁次数
  */
 export interface RuleRuntime {
   ruleId: string
   session?: Session
-  lockedUntil?: number
-  emergencyDay?: string
-  emergencyUsed?: number
 }
 
 /**
@@ -139,7 +114,7 @@ export interface Settings extends SyncMeta {
 
 /**
  * deviceId: 当前设备标识,写入新建会话的同步元数据
- * tzOffsetMin: 设备时区相对 UTC 的偏移分钟数(东八区为 480),用于计算本地日
+ * tzOffsetMin: 设备时区相对 UTC 的偏移分钟数(东八区为 480)
  */
 export interface FsmContext {
   deviceId: string
@@ -157,32 +132,23 @@ export interface SessionTarget {
 
 export type FsmEvent =
   | { type: 'open'; at: number }
-  | ({ type: 'startTime'; at: number; sessionId: string; durationMin: number } & SessionTarget)
   | ({ type: 'startGoal'; at: number; sessionId: string; goalText: string; intervalMin: number } & SessionTarget)
   | { type: 'tick'; at: number }
   | { type: 'answer'; at: number; answer: CheckInAnswer }
   | { type: 'finish'; at: number; answer: 'done' | 'giveUp' }
   | { type: 'leave'; at: number }
   | { type: 'return'; at: number }
-  | ({ type: 'emergencyUnlock'; at: number; sessionId: string } & SessionTarget)
 
 export type RejectReason =
-  | 'locked'
   | 'session_active'
-  | 'mode_not_allowed'
-  | 'invalid_duration'
   | 'goal_too_short'
   | 'invalid_interval'
   | 'no_prompt'
   | 'no_goal_session'
-  | 'emergency_not_allowed'
-  | 'not_locked'
-  | 'emergency_limit'
 
 export type FsmEffect =
   | { type: 'gate' }
   | { type: 'allow' }
-  | { type: 'block'; reason: 'expired' | 'lockout' }
   | { type: 'promptCheckIn' }
   | { type: 'suggestLeave' }
   | { type: 'sessionEnded'; session: Session }

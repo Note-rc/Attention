@@ -11,8 +11,6 @@ export const STRATEGY_PREFIX: string = 'fg_'
 export const STRATEGY_NAME_MAX: number = 64
 /** 单个 AppInfo 最多容纳的 token 数(系统限制 100) */
 export const MAX_APP_TOKENS: number = 100
-/** 共享时长策略 totalDuration 的取值范围(分钟) */
-export const MAX_DURATION_MIN: number = 1440
 
 export type StrategyKind = 'inclusiveDuration' | 'startEnd' | 'totalDuration'
 export type RestrictionKind = 'blocklist' | 'trustlist'
@@ -37,7 +35,7 @@ export interface StrategyPlan {
 }
 
 /**
- * blockedTokens: 需要直接限制(黑名单)的 token 并集:空闲、锁定中、到期未结算或等待回答的规则
+ * blockedTokens: 需要直接限制(黑名单)的 token 并集:空闲(没有进行中的目标会话)或正在等待回答的规则
  * truncated: token 数超过系统上限被截断
  * strategies: 期望存在并已启动的守护策略
  */
@@ -58,19 +56,9 @@ export interface StrategyDiff {
   keep: StrategyPlan[]
 }
 
-/** 时间控制会话的策略名 */
-export function timeStrategyName(sessionId: string): string {
-  return buildStrategyName('t', sessionId)
-}
-
 /** 目标会话的策略名 */
 export function goalStrategyName(sessionId: string): string {
   return buildStrategyName('g', sessionId)
-}
-
-/** 按使用量计时的时间会话的策略名(共享时长策略,与墙钟起止策略的 fg_t_ 区分) */
-export function usageStrategyName(sessionId: string): string {
-  return buildStrategyName('u', sessionId)
 }
 
 function buildStrategyName(kindTag: string, sessionId: string): string {
@@ -122,12 +110,11 @@ function activeSessionOf(rt: RuleRuntime | undefined): Session | undefined {
 
 /**
  * 由规则与运行态规划系统限制:
- * - 空闲或锁定中:直接限制(setAppsRestriction 黑名单),用户打开受控应用会见到系统拦截页。
- * - 时间控制会话进行中:摘掉直接限制。按使用量计时的会话(usageQuotaMin)创建共享时长 + 许可清单策略;
- *   否则按持久化截止时刻创建黑名单起止策略(墙钟,旧系统与降级路径)。
- *   墙钟会话到期但尚未结算时按直接限制处理,等回到本应用由 usageDue / tick 结算。
- * - 目标会话进行中:摘掉直接限制,建起止时间策略,在 nextCheckInAt 的时刻开始强制打断,持续到次日同一时刻前一分钟,
- *   回答后由重新规划撤换;等待回答中直接限制。
+ * - 空闲(没有进行中的会话):直接限制(setAppsRestriction 黑名单),用户打开受控应用会见到系统拦截页,
+ *   拦截页的按钮把用户带回本应用的守门页(写目标)。
+ * - 目标会话进行中:摘掉直接限制,建起止时间策略,在 nextCheckInAt 的时刻开始打断,持续到次日同一时刻前一分钟,
+ *   回答后由重新规划撤换;等待回答中直接限制,系统拦截页把用户带到询问页,答完就放行。
+ *   没有任何时长上限:用户可以一直使用,只是每隔一段时间被问一句目标做完了没有。
  * state: 当前应用状态
  * now: 当前时间戳
  * tzOffsetMin: 设备时区偏移分钟数,用于起止时间策略的 HH:mm
@@ -148,41 +135,7 @@ export function planGuard(state: AppState, now: number, tzOffsetMin: number): Gu
       continue
     }
 
-    if (session.mode === 'time') {
-      const remainingMs = (session.deadlineAt ?? now) - now
-      if (remainingMs <= 0) {
-        addUnique(blocked, tokens)
-        continue
-      }
-      if (session.usageQuotaMin !== undefined) {
-        // 按使用量计时:共享时长策略 + 许可清单(只含所选应用),系统只累计这些应用的前台使用,离开即暂停;
-        // 额度用尽那一刻策略生效(扩展 onStart / 拦截页),此后只限制所选应用。额度固定,重新打开 App 不会重置。
-        const quota = Math.min(Math.max(1, Math.floor(session.usageQuotaMin)), MAX_DURATION_MIN)
-        strategies.push({
-          name: usageStrategyName(session.id),
-          kind: 'inclusiveDuration',
-          restriction: 'trustlist',
-          tokens,
-          totalDurationMin: quota,
-        })
-        continue
-      }
-      // 系统策略只支持分钟。向上对齐,避免比界面倒计时提前拦截;
-      // 使用固定截止时间,重新打开 App 不会重置额度,也不会把目标变成许可清单。
-      const cutoff = Math.ceil((session.deadlineAt ?? now) / MINUTE_MS) * MINUTE_MS
-      strategies.push({
-        name: timeStrategyName(session.id),
-        kind: 'startEnd',
-        restriction: 'blocklist',
-        tokens,
-        startTime: formatClock(cutoff, tzOffsetMin),
-        // 结束点置于会话开始之前,让“现在到截止”的放行窗口不落入跨日限制区间。
-        endTime: formatClock(session.startedAt - MINUTE_MS, tzOffsetMin),
-      })
-      continue
-    }
-
-    if (session.awaitingAnswerSince !== undefined || session.nextCheckInAt === undefined) {
+    if (session.awaitingAnswerSince !== undefined) {
       addUnique(blocked, tokens)
       continue
     }
@@ -192,7 +145,7 @@ export function planGuard(state: AppState, now: number, tzOffsetMin: number): Gu
       restriction: 'blocklist',
       tokens,
       startTime: formatClock(session.nextCheckInAt, tzOffsetMin),
-      endTime: formatClock(session.nextCheckInAt - (session.checkInIntervalMin ?? rule.checkInIntervalMin) * MINUTE_MS - MINUTE_MS, tzOffsetMin),
+      endTime: formatClock(session.nextCheckInAt - session.checkInIntervalMin * MINUTE_MS - MINUTE_MS, tzOffsetMin),
     })
   }
 

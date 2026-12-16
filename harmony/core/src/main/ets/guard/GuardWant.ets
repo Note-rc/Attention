@@ -35,9 +35,9 @@ function findRuleByToken(state: AppState, token: string): GuardRule | undefined 
 
 /**
  * 解析从系统拦截页进入本应用的 want,得到要送入状态机的事件:
- * 1. 若 strategyNames 含该规则进行中会话的策略名,说明系统已触发(时长用尽或到了打断时刻),先送 usageDue。
- *    系统不会在后台唤醒本应用,可能是几小时后才进来,由状态机以 min(at, deadlineAt) 作为结束时刻结算。
- * 2. 再送 open,由状态机决定守门、放行或拦截(锁定期内)。
+ * 1. 若 strategyNames 含该规则进行中会话的策略名,说明系统已触发(到了打断时刻),先送 usageDue。
+ *    系统不会在后台唤醒本应用,可能是几小时后才进来,询问时刻取收到 want 的时间。
+ * 2. 再送 open,由状态机决定守门或放行。
  * state: 当前应用状态
  * params: want 参数
  * at: 收到 want 的时间戳

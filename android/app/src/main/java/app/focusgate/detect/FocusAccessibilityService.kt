@@ -10,7 +10,6 @@ import app.focusgate.overlay.OverlayController
 import app.focusgate.service.KeepAliveService
 import app.focusgate.ui.MainActivity
 import app.focusgate.ui.GateActivity
-import app.focusgate.ui.BlockedActivity
 
 /**
  * 前台应用检测 + 浮层宿主。
@@ -31,7 +30,7 @@ class FocusAccessibilityService : AccessibilityService() {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         val cls = event.className?.toString()
-        if (pkg == packageName && (cls == GateActivity::class.java.name || cls == BlockedActivity::class.java.name)) {
+        if (pkg == packageName && cls == GateActivity::class.java.name) {
             overlay?.clearGuardFallback()
         }
         if (isTransient(pkg, cls)) return
@@ -40,8 +39,8 @@ class FocusAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    fun watchGuardLaunch(ruleId: String, packageName: String, blocked: Boolean) {
-        overlay?.watchGuardLaunch(ruleId, packageName, blocked)
+    fun watchGuardLaunch(ruleId: String, packageName: String) {
+        overlay?.watchGuardLaunch(ruleId, packageName)
     }
 
     /** 旋转、折叠屏开合、显示大小变化后,角标要按新的状态栏高度和挖孔区重新定位 */

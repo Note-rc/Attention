@@ -30,26 +30,20 @@ private fun finish(session: Session, status: SessionStatus, endedAt: Long, at: L
 private fun newSession(
     id: String,
     ruleId: String,
-    mode: SessionMode,
     startedAt: Long,
     ctx: FsmContext,
-    deadlineAt: Long? = null,
-    goalText: String? = null,
-    checkInIntervalMin: Int? = null,
-    nextCheckInAt: Long? = null,
-    emergency: Boolean? = null,
+    goalText: String,
+    checkInIntervalMin: Int,
+    nextCheckInAt: Long,
     targetValue: String? = null,
     targetLabel: String? = null,
 ): Session = Session(
     id = id,
     ruleId = ruleId,
-    mode = mode,
     startedAt = startedAt,
-    deadlineAt = deadlineAt,
     goalText = goalText,
     checkInIntervalMin = checkInIntervalMin,
     nextCheckInAt = nextCheckInAt,
-    emergency = emergency,
     // 空串当作没带,与 Chrome 端一致(跨端测试向量按“没有这个键”比较)
     targetValue = targetValue?.takeIf { it.isNotEmpty() },
     targetLabel = targetLabel?.takeIf { it.isNotEmpty() },
@@ -61,20 +55,15 @@ private fun newSession(
 
 /**
  * 回到目标:清除离开标记,把离开的时长记入 awayMs。
- * 离开的这段时间不算使用时间,所以会话的计时整体顺延:时间控制顺延到期时间,
- * 目标会话顺延下一次询问和重复提醒的起点。
+ * 离开的这段时间不算使用时间,所以会话的计时整体顺延:下一次询问和重复提醒的起点都顺延。
  */
 private fun resume(s: Session, at: Long, ctx: FsmContext): Session {
     val leftAt = s.leftAt ?: return s
     val away = maxOf(0L, at - leftAt)
-    val shifted = if (s.mode == SessionMode.TIME) {
-        s.copy(deadlineAt = s.deadlineAt?.plus(away))
-    } else {
-        s.copy(
-            nextCheckInAt = s.nextCheckInAt?.plus(away),
-            awaitingAnswerSince = s.awaitingAnswerSince?.plus(away),
-        )
-    }
+    val shifted = s.copy(
+        nextCheckInAt = s.nextCheckInAt + away,
+        awaitingAnswerSince = s.awaitingAnswerSince?.plus(away),
+    )
     return touch(shifted.copy(leftAt = null, closedAt = null, awayMs = (s.awayMs ?: 0L) + away), at, ctx)
 }
 
@@ -110,34 +99,15 @@ private fun settle(runtime: RuleRuntime, rule: GuardRule, at: Long, ctx: FsmCont
     if (s != null && s.status == SessionStatus.ACTIVE) {
         val leaveEnd = leaveEndOf(s, rule.graceLeaveSec, ctx.closedGraceMs)
 
-        if (s.mode == SessionMode.TIME) {
-            if (s.leftAt != null) {
-                // 离开期间时间暂停,不会到期;只有宽限期结束会让会话结束,结束时刻是离开的那一刻
-                if (leaveEnd <= at) {
-                    rt = rt.copy(session = null)
-                    effects += SessionEndedEffect(finish(s, SessionStatus.ENDED, s.leftAt, at, ctx))
-                }
-            } else {
-                val deadline = s.deadlineAt ?: Long.MAX_VALUE
-                if (deadline <= at) {
-                    rt = rt.copy(
-                        session = null,
-                        lockedUntil = if (rule.lockoutMin > 0) deadline + rule.lockoutMin * MINUTE_MS else null,
-                    )
-                    effects += SessionEndedEffect(finish(s, SessionStatus.EXPIRED, deadline, at, ctx))
-                    effects += BlockEffect(BlockReason.EXPIRED)
-                }
-            }
-        } else if (s.leftAt != null) {
+        if (s.leftAt != null) {
             // 离开期间询问计时暂停;宽限期结束会话就结束,结束时刻是离开的那一刻
             if (leaveEnd <= at) {
                 rt = rt.copy(session = null)
                 effects += SessionEndedEffect(finish(s, SessionStatus.ENDED, s.leftAt, at, ctx))
             }
         } else {
-            val nextCheckInAt = s.nextCheckInAt ?: Long.MAX_VALUE
             val awaiting = s.awaitingAnswerSince
-            if (awaiting == null && at >= nextCheckInAt) {
+            if (awaiting == null && at >= s.nextCheckInAt) {
                 rt = rt.copy(session = touch(s.copy(awaitingAnswerSince = at), at, ctx))
                 effects += PromptCheckInEffect
             } else if (awaiting != null && at - awaiting >= CHECKIN_REPROMPT_MS) {
@@ -147,10 +117,6 @@ private fun settle(runtime: RuleRuntime, rule: GuardRule, at: Long, ctx: FsmCont
         }
     }
 
-    val locked = rt.lockedUntil
-    if (locked != null && at >= locked) {
-        rt = rt.copy(lockedUntil = null)
-    }
     return Settled(rt, effects)
 }
 
@@ -162,57 +128,30 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
     val effects = settled.effects
 
     fun reject(reason: RejectReason) = FsmResult(rt, effects + RejectedEffect(reason))
-    val isLocked = rt.lockedUntil?.let { it > at } ?: false
 
     return when (event) {
         is TickEvent -> FsmResult(rt, effects)
 
         is OpenEvent -> {
-            val kept = effects.filter { it !is BlockEffect }
             val session = rt.session
-            when {
-                isLocked -> FsmResult(rt, kept + BlockEffect(BlockReason.LOCKOUT))
-                session != null -> {
-                    if (session.leftAt != null) {
-                        rt = rt.copy(session = resume(session, at, ctx))
-                    }
-                    FsmResult(rt, kept + AllowEffect)
+            if (session != null) {
+                if (session.leftAt != null) {
+                    rt = rt.copy(session = resume(session, at, ctx))
                 }
-                else -> FsmResult(rt, kept + GateEffect)
-            }
-        }
-
-        is StartTimeEvent -> when {
-            isLocked -> reject(RejectReason.LOCKED)
-            rt.session != null -> reject(RejectReason.SESSION_ACTIVE)
-            rule.mode == RuleMode.GOAL -> reject(RejectReason.MODE_NOT_ALLOWED)
-            event.durationMin !in rule.durationOptionsMin -> reject(RejectReason.INVALID_DURATION)
-            else -> {
-                val session = newSession(
-                    id = event.sessionId,
-                    ruleId = rule.id,
-                    mode = SessionMode.TIME,
-                    startedAt = at,
-                    ctx = ctx,
-                    deadlineAt = at + event.durationMin * MINUTE_MS,
-                    targetValue = event.targetValue,
-                    targetLabel = event.targetLabel,
-                )
-                FsmResult(rt.copy(session = session), effects + AllowEffect)
+                FsmResult(rt, effects + AllowEffect)
+            } else {
+                FsmResult(rt, effects + GateEffect)
             }
         }
 
         is StartGoalEvent -> when {
-            isLocked -> reject(RejectReason.LOCKED)
             rt.session != null -> reject(RejectReason.SESSION_ACTIVE)
-            rule.mode == RuleMode.TIME -> reject(RejectReason.MODE_NOT_ALLOWED)
             goalLength(event.goalText) < GOAL_MIN_LENGTH -> reject(RejectReason.GOAL_TOO_SHORT)
             event.intervalMin !in allowedCheckInOptions(rule) -> reject(RejectReason.INVALID_INTERVAL)
             else -> {
                 val session = newSession(
                     id = event.sessionId,
                     ruleId = rule.id,
-                    mode = SessionMode.GOAL,
                     startedAt = at,
                     ctx = ctx,
                     goalText = event.goalText.trim(),
@@ -227,7 +166,7 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
 
         is AnswerEvent -> {
             val s = rt.session
-            if (s == null || s.mode != SessionMode.GOAL || s.awaitingAnswerSince == null) {
+            if (s == null || s.awaitingAnswerSince == null) {
                 reject(RejectReason.NO_PROMPT)
             } else {
                 val checkIns = s.checkIns + CheckInRecord(at, event.answer)
@@ -238,7 +177,7 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
                     FsmResult(rt.copy(session = null), effects + SessionEndedEffect(ended))
                 } else {
                     val streak = checkIns.takeLastWhile { it.answer == CheckInAnswer.NOT_YET }.size
-                    var interval = s.checkInIntervalMin ?: rule.checkInIntervalMin
+                    var interval = s.checkInIntervalMin
                     val out = effects.toMutableList()
                     if (streak >= rule.maxNotDoneCount) {
                         out += SuggestLeaveEffect
@@ -256,7 +195,7 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
 
         is FinishEvent -> {
             val s = rt.session
-            if (s == null || s.mode != SessionMode.GOAL) {
+            if (s == null) {
                 reject(RejectReason.NO_GOAL_SESSION)
             } else {
                 FsmResult(rt.copy(session = null), effects + SessionEndedEffect(finish(s, SessionStatus.ENDED, at, at, ctx)))
@@ -285,69 +224,28 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
             }
             FsmResult(rt, effects)
         }
-
-        is EmergencyUnlockEvent -> {
-            val limit = emergencyLimitPerDay(rule.strictness)
-            if (limit == 0) {
-                reject(RejectReason.EMERGENCY_NOT_ALLOWED)
-            } else if (rt.lockedUntil == null) {
-                reject(RejectReason.NOT_LOCKED)
-            } else {
-                val today = localDayKey(at, ctx.tzOffsetMin)
-                val used = if (rt.emergencyDay == today) rt.emergencyUsed ?: 0 else 0
-                if (used >= limit) {
-                    reject(RejectReason.EMERGENCY_LIMIT)
-                } else {
-                    val session = newSession(
-                        id = event.sessionId,
-                        ruleId = rule.id,
-                        mode = SessionMode.TIME,
-                        startedAt = at,
-                        ctx = ctx,
-                        deadlineAt = at + EMERGENCY_UNLOCK_MIN * MINUTE_MS,
-                        emergency = true,
-                        targetValue = event.targetValue,
-                        targetLabel = event.targetLabel,
-                    )
-                    rt = rt.copy(lockedUntil = null, session = session, emergencyDay = today, emergencyUsed = used + 1)
-                    FsmResult(rt, effects + AllowEffect)
-                }
-            }
-        }
     }
 }
 
 /** 下一次需要唤醒的时间戳,没有则返回 null */
 fun nextWakeAt(runtime: RuleRuntime, rule: GuardRule, closedGraceMs: Long? = null): Long? {
-    val candidates = mutableListOf<Long>()
     val s = runtime.session
-    if (s != null && s.status == SessionStatus.ACTIVE) {
-        if (s.mode == SessionMode.TIME) {
-            // 离开期间时间暂停,不会到期
-            if (s.leftAt == null) s.deadlineAt?.let { candidates += it }
-        } else if (s.leftAt == null) {
-            // 离开期间询问计时暂停
-            if (s.awaitingAnswerSince != null) {
-                candidates += s.awaitingAnswerSince + CHECKIN_REPROMPT_MS
-            } else if (s.nextCheckInAt != null) {
-                candidates += s.nextCheckInAt
-            }
-        }
-        // 已离开才有结束时刻;Android 策略下后台(没被收起)期间没有
-        if (s.leftAt != null) {
-            val end = leaveEndOf(s, rule.graceLeaveSec, closedGraceMs)
-            if (end != Long.MAX_VALUE) candidates += end
-        }
+    if (s == null || s.status != SessionStatus.ACTIVE) return null
+    val candidates = mutableListOf<Long>()
+    // 离开期间询问计时暂停
+    if (s.leftAt == null) {
+        candidates += if (s.awaitingAnswerSince != null) s.awaitingAnswerSince + CHECKIN_REPROMPT_MS else s.nextCheckInAt
     }
-    runtime.lockedUntil?.let { candidates += it }
+    // 已离开才有结束时刻;Android 策略下后台(没被收起)期间没有
+    if (s.leftAt != null) {
+        val end = leaveEndOf(s, rule.graceLeaveSec, closedGraceMs)
+        if (end != Long.MAX_VALUE) candidates += end
+    }
     return candidates.minOrNull()
 }
 
-fun phaseOf(runtime: RuleRuntime, at: Long): RuntimePhase {
-    val locked = runtime.lockedUntil
-    if (locked != null && locked > at) return RuntimePhase.BLOCKED
+fun phaseOf(runtime: RuleRuntime): RuntimePhase {
     val s = runtime.session
     if (s == null || s.status != SessionStatus.ACTIVE) return RuntimePhase.IDLE
-    if (s.mode == SessionMode.TIME) return RuntimePhase.TIME_SESSION
     return if (s.awaitingAnswerSince != null) RuntimePhase.CHECK_IN else RuntimePhase.GOAL_SESSION
 }

@@ -11,15 +11,6 @@ public enum FocusConstants {
     public static let checkInOptionsMin = [5, 10, 15, 30]
     public static let checkInRepromptMs: Int64 = 120_000
     public static let escalateMinIntervalMin = 1
-    public static let emergencyUnlockMin = 5
-
-    public static func emergencyLimitPerDay(_ strictness: Strictness) -> Int {
-        switch strictness {
-        case .none: return 0
-        case .friction: return 1
-        case .relaxed: return 3
-        }
-    }
 
     /// 创建带默认值的新规则
     /// id: 规则 ID
@@ -37,14 +28,9 @@ public enum FocusConstants {
             name: name,
             targets: [],
             enabled: true,
-            mode: .ask,
-            defaultDurationMin: 15,
-            durationOptionsMin: [5, 10, 15, 30],
-            lockoutMin: 30,
             checkInIntervalMin: 15,
             graceLeaveSec: 600,
             maxNotDoneCount: 3,
-            strictness: .friction,
             deviceId: deviceId,
             schemaVersion: schemaVersion,
             updatedAt: now,

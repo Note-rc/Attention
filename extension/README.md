@@ -1,15 +1,14 @@
 # 注意力（Attention）· Chrome 扩展
 
-打开容易走神的网站前，先定好时长或写下目标；时间到了页面收起，把注意力收回来。数据只保存在本机，支持中英双语。
+打开容易走神的网站前，先写下这次要做什么；过一会儿回头问一句“做完了吗”，帮你把注意力留在正事上。数据只保存在本机，支持中英双语。
 
 跨端行为规范见 [`docs/spec`](../docs/spec/README.md)。本目录是 Chrome（Manifest V3）实现，用 [WXT](https://wxt.dev/) + React 构建。
 
 ## 功能概览
 
-- **守门（Gate）**：打开受控网站前选择「定时长」或「带目标」
-- **浮层**：会话中显示剩余时间 / 回头看提醒；离开页面时暂停计时
-- **收起（Blocked）**：到期或休息期拦截页面
-- **规则**：按域名（可含子路径）配置模式、时长档位、休息与严格程度
+- **守门（Gate）**：打开受控网站前写下目标，选择回头看的间隔
+- **浮层**：会话中显示下一次回头看的倒计时；到点询问“做完了吗”，连续“还没”时建议先离开；离开页面时暂停计时
+- **规则**：按域名（可含子路径）配置询问间隔上限、连续“还没”几次后建议离开
 - **统计**：本机会话历史汇总
 - **备份**：设置页导出 / 导入 JSON，便于换浏览器迁移
 
@@ -45,7 +44,7 @@ pnpm e2e:initiator
 extension/
   src/core/           # 与跨端共享的状态机、合并、目标匹配
   src/engine/         # Chrome 引擎：存储、DNR、路由、消息
-  src/entrypoints/    # background / popup / options / gate / blocked / overlay
+  src/entrypoints/    # background / popup / options / gate / overlay
   src/i18n/           # 界面文案（zh / en）
   public/_locales/    # 扩展名与简介的浏览器本地化
   public/icon/        # 16–128 图标（可用 scripts/gen-icons.mjs 重生成）

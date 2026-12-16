@@ -4,7 +4,7 @@ import { AppController, CommandResult } from '../../app/AppController'
 import { COLOR_DANGER, COLOR_MUTED, Chip, PageHeader, durationRes, errorRes, hostContextOf } from './Common'
 
 /**
- * 守门页:打开受限应用前先停一下,选一个时长,或写下这次的目标
+ * 守门页:打开受限应用前先停一下,写下这次的目标,选一个回头看的间隔
  * ruleId: 规则 ID
  * fromSystem: 是否由系统拦截页拉起(完成后结束本应用回到来源,而不是留在规则列表)
  * pathStack: 外层导航栈
@@ -15,12 +15,9 @@ export struct GateView {
   fromSystem: boolean = false
   pathStack: NavPathStack = new NavPathStack()
   @State info: GateInfo | undefined = undefined
-  @State goalMode: boolean = false
-  @State duration: number = 15
   @State interval: number = 15
   @State goalText: string = ''
   @State errorCode: string = ''
-  @State usageTimed: boolean = false
   @State busy: boolean = false
 
   aboutToAppear(): void {
@@ -28,13 +25,10 @@ export struct GateView {
     if (controller === undefined) return
     const info = controller.gateInfo(this.ruleId)
     this.info = info
-    this.usageTimed = controller.enforcerKind === 'guardKit'
     if (info === undefined) {
       this.errorCode = 'no_rule'
       return
     }
-    this.goalMode = info.mode === 'goal'
-    this.duration = info.defaultDurationMin
     this.interval = info.defaultCheckInMin
   }
 
@@ -50,9 +44,7 @@ export struct GateView {
     const controller = AppController.get()
     if (controller === undefined || this.busy) return
     this.busy = true
-    const result: CommandResult = this.goalMode
-      ? await controller.startGoal(this.ruleId, this.goalText.trim(), this.interval)
-      : await controller.startTime(this.ruleId, this.duration)
+    const result: CommandResult = await controller.startGoal(this.ruleId, this.goalText.trim(), this.interval)
     this.busy = false
     if (!result.ok) {
       this.errorCode = result.reason
@@ -102,29 +94,7 @@ export struct GateView {
   @Builder
   content(info: GateInfo) {
     Text($r('app.string.gate_today', info.todayCount, info.todayMinutes)).fontSize(14).fontColor(COLOR_MUTED)
-    if (info.mode === 'ask') {
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-        Chip({
-          label: $r('app.string.gate_mode_time'),
-          selected: !this.goalMode,
-          onTap: () => {
-            this.goalMode = false
-          },
-        })
-        Chip({
-          label: $r('app.string.gate_mode_goal'),
-          selected: this.goalMode,
-          onTap: () => {
-            this.goalMode = true
-          },
-        })
-      }
-    }
-    if (this.goalMode) {
-      this.goalPanel(info)
-    } else {
-      this.timePanel(info)
-    }
+    this.goalPanel(info)
     Button($r('app.string.gate_leave'), { type: ButtonType.Normal })
       .width('100%')
       .height(44)
@@ -134,35 +104,6 @@ export struct GateView {
       .onClick(() => {
         this.leave()
       })
-  }
-
-  @Builder
-  timePanel(info: GateInfo) {
-    Column({ space: 12 }) {
-      Text($r('app.string.gate_how_long')).fontSize(16).fontWeight(FontWeight.Medium)
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-        ForEach(info.durationOptionsMin, (d: number) => {
-          Chip({
-            label: durationRes(d),
-            selected: this.duration === d,
-            onTap: () => {
-              this.duration = d
-            },
-          })
-        }, (d: number) => `${d}_${this.duration === d}`)
-      }
-      Text(this.usageTimed ? $r('app.string.gate_usage_note') : $r('app.string.gate_time_note')).fontSize(13).fontColor(COLOR_MUTED)
-      Button($r('app.string.gate_start_timed', this.duration), { type: ButtonType.Normal })
-        .width('100%')
-        .height(44)
-        .borderRadius(22)
-        .enabled(!this.busy)
-        .onClick(() => {
-          this.start()
-        })
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder

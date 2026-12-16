@@ -30,7 +30,7 @@ export struct CheckInView {
       this.prompting = false
       return
     }
-    this.goalText = session.goalText ?? ''
+    this.goalText = session.goalText
     this.maxNotDone = rule.maxNotDoneCount
     let streak = 0
     const records: CheckInRecord[] = session.checkIns

@@ -22,7 +22,7 @@ export default defineConfig({
     ...(hostPermissions ? { host_permissions: hostPermissions } : { optional_host_permissions: ['<all_urls>'] }),
     web_accessible_resources: [
       {
-        resources: ['gate.html', 'blocked.html'],
+        resources: ['gate.html'],
         matches: ['<all_urls>'],
       },
     ],

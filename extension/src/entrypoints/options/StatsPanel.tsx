@@ -83,10 +83,6 @@ export default function StatsPanel({ state }: { state: AppState }) {
           <span className="muted small">{t('stats.totalTime')}</span>
           <b>{totals.minutes === 0 && totals.count > 0 ? t('fmt.underMinute') : formatMinutes(totals.minutes)}</b>
         </div>
-        <div className="metric">
-          <span className="muted small">{t('stats.expired')}</span>
-          <b>{totals.expired}</b>
-        </div>
       </div>
 
       {days > 1 && (
@@ -113,7 +109,6 @@ export default function StatsPanel({ state }: { state: AppState }) {
                 <th>{t('stats.col.rule')}</th>
                 <th>{t('stats.col.count')}</th>
                 <th>{t('stats.col.time')}</th>
-                <th>{t('stats.col.expired')}</th>
               </tr>
             </thead>
             <tbody>
@@ -125,7 +120,6 @@ export default function StatsPanel({ state }: { state: AppState }) {
                     </td>
                     <td>{r.count}</td>
                     <td>{formatMinutes(r.minutes)}</td>
-                    <td>{r.expired}</td>
                   </tr>
                   {r.sites.map((site) => (
                     <tr key={`${r.id}|${site.key}`} className="site-row">
@@ -134,7 +128,6 @@ export default function StatsPanel({ state }: { state: AppState }) {
                       </td>
                       <td>{site.count}</td>
                       <td>{formatMinutes(site.minutes)}</td>
-                      <td>{site.expired}</td>
                     </tr>
                   ))}
                 </Fragment>
@@ -166,7 +159,7 @@ export default function StatsPanel({ state }: { state: AppState }) {
                   <td className="mono">{formatDateTime(s.startedAt)}</td>
                   <td className="mono">{targetNameOf(s) ?? '—'}</td>
                   <td>{ruleName(s.ruleId)}</td>
-                  <td>{s.mode === 'goal' ? s.goalText : s.emergency ? t('stats.emergency') : t('mode.time')}</td>
+                  <td>{s.goalText}</td>
                   <td>{formatMinutes(Math.max(1, Math.round(usedMs(s, now) / 60000)))}</td>
                   <td>
                     <span className={`badge ${STATUS_BADGE[s.status]}`}>{statusLabel(s.status)}</span>

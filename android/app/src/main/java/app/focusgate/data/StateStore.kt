@@ -33,7 +33,7 @@ class FileStateStore(private val file: File) : StateStore {
     override fun load(): AppState? {
         if (!file.exists()) return null
         return try {
-            FocusJson.decodeFromString(AppState.serializer(), file.readText())
+            decodeAppState(file.readText())
         } catch (e: Exception) {
             file.renameTo(File(file.parentFile, file.name + ".corrupt"))
             null

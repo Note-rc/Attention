@@ -3,12 +3,11 @@ package app.focusgate
 import app.focusgate.core.AWAY_CLOSE_GRACE_MS
 import app.focusgate.core.FsmContext
 import app.focusgate.core.LeaveEvent
-import app.focusgate.core.RuleMode
 import app.focusgate.core.RuleRuntime
 import app.focusgate.core.ReturnEvent
 import app.focusgate.core.SessionEndedEffect
 import app.focusgate.core.SessionStatus
-import app.focusgate.core.StartTimeEvent
+import app.focusgate.core.StartGoalEvent
 import app.focusgate.core.TickEvent
 import app.focusgate.core.createDefaultRule
 import app.focusgate.core.nextWakeAt
@@ -21,12 +20,12 @@ import org.junit.Test
 
 /** Android 的“收起”策略(ctx.closedGraceMs):后台只暂停,收起连续满 3 分钟才结束;默认策略不受影响 */
 class FsmClosedGraceTest {
-    private val rule = createDefaultRule("r1", "dev", 0).copy(mode = RuleMode.TIME, graceLeaveSec = 60)
+    private val rule = createDefaultRule("r1", "dev", 0).copy(graceLeaveSec = 60)
     private val default = FsmContext("dev", 480)
     private val android = FsmContext("dev", 480, closedGraceMs = AWAY_CLOSE_GRACE_MS)
 
     private fun started(ctx: FsmContext): RuleRuntime =
-        step(RuleRuntime(rule.id), rule, StartTimeEvent(0, "s1", 5), ctx).runtime
+        step(RuleRuntime(rule.id), rule, StartGoalEvent(0, "s1", "写完周报初稿", 5), ctx).runtime
 
     @Test
     fun 默认策略忽略收起标记_仍按离开宽限结束() {
@@ -65,7 +64,6 @@ class FsmClosedGraceTest {
         assertNotNull(step(rt, rule, TickEvent(end - 1), android).runtime.session)
         val ended = step(rt, rule, TickEvent(end), android)
         assertNull(ended.runtime.session)
-        assertNull(ended.runtime.lockedUntil)
         val session = ended.effects.filterIsInstance<SessionEndedEffect>().single().session
         assertEquals(SessionStatus.ENDED, session.status)
         assertEquals(1000L, session.endedAt)
@@ -94,13 +92,13 @@ class FsmClosedGraceTest {
     @Test
     fun 回来后清除收起标记并顺延计时() {
         var rt = started(android)
-        val deadline = rt.session!!.deadlineAt!!
+        val next = rt.session!!.nextCheckInAt
         rt = step(rt, rule, LeaveEvent(1000, closed = true), android).runtime
         rt = step(rt, rule, ReturnEvent(61_000), android).runtime
         val s = rt.session!!
         assertNull(s.leftAt)
         assertNull(s.closedAt)
         assertEquals(60_000L, s.awayMs)
-        assertEquals(deadline + 60_000, s.deadlineAt)
+        assertEquals(next + 60_000, s.nextCheckInAt)
     }
 }

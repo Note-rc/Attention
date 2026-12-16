@@ -10,10 +10,9 @@ const errors = []
 const page = await newPage(browser, errors)
 
 const draft = {
-  id: 'rule-a', name: 'A', enabled: true, mode: 'time',
+  id: 'rule-a', name: 'A', enabled: true,
   targets: [{ kind: 'web', value: 'focus-a.localhost', label: 'focus-a.localhost', addedAt: Date.now() }],
-  defaultDurationMin: 15, durationOptionsMin: [5, 15], lockoutMin: 30, checkInIntervalMin: 15,
-  graceLeaveSec: 60, maxNotDoneCount: 3, strictness: 'friction',
+  checkInIntervalMin: 15, graceLeaveSec: 60, maxNotDoneCount: 3,
   deviceId: 'e2e', schemaVersion: 1, updatedAt: Date.now(), deleted: false,
 }
 await page.goto(ext('options.html'))

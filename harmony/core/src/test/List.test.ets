@@ -5,7 +5,7 @@ import mergeVectorTest from './MergeVectors.test'
 import validateTest from './Validate.test'
 import ruleActionsTest from './RuleActions.test'
 import guardInboxTest from './GuardInbox.test'
-import usageSessionTest from './UsageSession.test'
+import legacyTest from './Legacy.test'
 import ruleDraftTest from './RuleDraft.test'
 import statsTest from './Stats.test'
 import routeTest from './Route.test'
@@ -20,7 +20,7 @@ export default function testsuite(): void {
   guardWantTest()
   ruleActionsTest()
   guardInboxTest()
-  usageSessionTest()
+  legacyTest()
   ruleDraftTest()
   statsTest()
   routeTest()

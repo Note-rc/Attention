@@ -59,7 +59,6 @@ await step('用界面添加一条包含这三个站点的规则', async () => {
     await page.click('.modal button[aria-label="添加网站"]')
     await sleep(150)
   }
-  await page.click('.modal ::-p-text(宽松)')
   await page.click('.modal .btn-primary')
   await page.waitForSelector('.modal', { hidden: true })
   await sleep(800)

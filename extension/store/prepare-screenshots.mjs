@@ -15,8 +15,8 @@ const padColor = 'F5F5FA' // 与 UI --bg 一致
 
 const MAP = [
   ['14-gate-en.png', '01-gate.png'],
-  ['3-overlay-time.png', '02-overlay.png'],
-  ['5-blocked.png', '03-blocked.png'],
+  ['3-overlay.png', '02-overlay.png'],
+  ['7-overlay-checkin.png', '03-checkin.png'],
   ['1-editor.png', '04-rules.png'],
   ['9-stats.png', '05-stats.png'],
 ]

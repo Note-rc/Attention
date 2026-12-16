@@ -1,6 +1,6 @@
 import { AppState, FsmEvent, Session } from '../core/Types'
 import { isActiveRule } from '../core/Fsm'
-import { STRATEGY_PREFIX, goalStrategyName, timeStrategyName, usageStrategyName } from './GuardPlan'
+import { STRATEGY_PREFIX, goalStrategyName } from './GuardPlan'
 
 // 扩展(TimeGuardExtensionAbility)与主进程之间的 inbox 文件格式(纯逻辑)。
 // 扩展是独立的轻量子进程,不能唤醒主进程,也不应改写 state.json:它只往 inbox 目录追加事件文件,
@@ -71,8 +71,8 @@ export function parseInboxEntry(text: string): InboxEntry | undefined {
   }
 }
 
-/** 本应用策略名的种类:time 墙钟起止,goal 目标询问,usage 按使用量 */
-export type StrategyTag = 'time' | 'goal' | 'usage'
+/** 本应用策略名的种类:goal 目标询问 */
+export type StrategyTag = 'goal'
 
 /**
  * tag: 策略种类
@@ -84,19 +84,15 @@ export interface ParsedStrategyName {
 }
 
 /**
- * 解析本应用的会话策略名 fg_t_ / fg_g_ / fg_u_ + 会话 ID;不是本应用的会话策略返回 undefined
+ * 解析本应用的会话策略名 fg_g_ + 会话 ID;不是本应用的会话策略(含旧版本留下的 fg_t_ / fg_u_)返回 undefined
  * name: 策略名
  */
 export function parseStrategyName(name: string): ParsedStrategyName | undefined {
   if (!name.startsWith(STRATEGY_PREFIX)) return undefined
   const rest = name.slice(STRATEGY_PREFIX.length)
   if (rest.length < 3 || rest.charAt(1) !== '_') return undefined
-  const letter = rest.charAt(0)
-  let tag: StrategyTag
-  if (letter === 't') tag = 'time'
-  else if (letter === 'g') tag = 'goal'
-  else if (letter === 'u') tag = 'usage'
-  else return undefined
+  if (rest.charAt(0) !== 'g') return undefined
+  const tag: StrategyTag = 'goal'
   const idPart = rest.slice(2)
   for (let i = 0; i < idPart.length; i++) {
     const c = idPart.charCodeAt(i)
@@ -108,25 +104,22 @@ export function parseStrategyName(name: string): ParsedStrategyName | undefined 
   return { tag: tag, idPart: idPart }
 }
 
-/** 策略生效时应提醒用户进入的页面:blocked 时间到了,checkIn 该确认目标进度 */
-export type NoticeAction = 'blocked' | 'checkIn'
+/** 策略生效时应提醒用户进入的页面:checkIn 该确认目标进度 */
+export type NoticeAction = 'checkIn'
 
 /**
  * 本应用会话策略生效时该提醒用户什么;不是会话策略返回 undefined(不提醒)
  * name: 策略名
  */
 export function noticeActionOf(name: string): NoticeAction | undefined {
-  const parsed = parseStrategyName(name)
-  if (parsed === undefined) return undefined
-  return parsed.tag === 'goal' ? 'checkIn' : 'blocked'
+  return parseStrategyName(name) === undefined ? undefined : 'checkIn'
 }
 
 /**
- * 一个进行中会话可能对应的系统策略名:时间会话是墙钟或按使用量,目标会话只有一种
+ * 一个进行中会话对应的系统策略名
  * session: 会话
  */
 export function sessionStrategyNames(session: Session): string[] {
-  if (session.mode === 'time') return [timeStrategyName(session.id), usageStrategyName(session.id)]
   return [goalStrategyName(session.id)]
 }
 
@@ -152,11 +145,11 @@ export interface InboxResult {
 
 /**
  * 把扩展写下的 inbox 事件转成状态机事件(纯函数,不修改 state):
- * - start:会话策略生效,即时间会话到达截止时刻 / 额度用尽,或目标会话到达询问时刻 → 一条 usageDue,
- *   时刻取回调发生的时间而不是主进程处理的时间,状态机以 min(at, deadlineAt) 结算,延迟处理也不会多算时长。
+ * - start:会话策略生效,即目标会话到达询问时刻 → 一条 usageDue,
+ *   时刻取回调发生的时间而不是主进程处理的时间,延迟处理也不会让询问时刻变晚。
  * - stop:只会由窗口结束或我们自己删除策略触发,不产生事件,计入 ignored。
  * - authOn / authOff:只标记 authChanged。
- * 幂等:只匹配规则里"进行中"的会话;会话已结算、目标会话已在等待回答、同一批里同名重复的回调都被忽略,
+ * 幂等:只匹配规则里"进行中"的会话;会话已结算、已在等待回答、同一批里同名重复的回调都被忽略,
  * 所以 inbox 文件重复处理、或与 want 回流先后到达都不会重复结算。
  * state: 当前应用状态
  * entries: inbox 里读出的事件
@@ -182,7 +175,7 @@ export function inboxToEvents(state: AppState, entries: InboxEntry[]): InboxResu
       const session = state.runtime[rule.id]?.session
       if (session === undefined || session.status !== 'active') continue
       if (sessionStrategyNames(session).indexOf(entry.name) < 0) continue
-      if (session.mode === 'goal' && session.awaitingAnswerSince !== undefined) continue
+      if (session.awaitingAnswerSince !== undefined) continue
       result.ruleEvents.push({ ruleId: rule.id, events: [{ type: 'usageDue', at: entry.at }] })
       matched = true
       break

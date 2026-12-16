@@ -7,19 +7,9 @@
       "web:youtube.com"
     ],
     "enabled": true,
-    "mode": "ask",
-    "defaultDurationMin": 15,
-    "durationOptionsMin": [
-      5,
-      10,
-      15,
-      30
-    ],
-    "lockoutMin": 30,
     "checkInIntervalMin": 15,
     "graceLeaveSec": 60,
     "maxNotDoneCount": 3,
-    "strictness": "friction",
     "deviceId": "dev-a",
     "schemaVersion": 1,
     "updatedAt": 0,
@@ -28,7 +18,9 @@
   "baseSession": {
     "id": "s1",
     "ruleId": "r1",
-    "mode": "time",
+    "goalText": "写完周报初稿",
+    "checkInIntervalMin": 10,
+    "nextCheckInAt": 600000,
     "startedAt": 0,
     "endedAt": 1000,
     "checkIns": [],
@@ -51,25 +43,25 @@
       "local": [
         {
           "id": "r1",
-          "lockoutMin": 30,
           "updatedAt": 100,
-          "deviceId": "dev-a"
+          "deviceId": "dev-a",
+          "maxNotDoneCount": 3
         }
       ],
       "remote": [
         {
           "id": "r1",
-          "lockoutMin": 60,
           "updatedAt": 200,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 6
         }
       ],
       "expect": [
         {
           "id": "r1",
-          "lockoutMin": 60,
           "updatedAt": 200,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 6
         }
       ]
     },
@@ -78,25 +70,25 @@
       "local": [
         {
           "id": "r1",
-          "lockoutMin": 30,
           "updatedAt": 100,
-          "deviceId": "dev-a"
+          "deviceId": "dev-a",
+          "maxNotDoneCount": 3
         }
       ],
       "remote": [
         {
           "id": "r1",
-          "lockoutMin": 10,
           "updatedAt": 200,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 2
         }
       ],
       "expect": [
         {
           "id": "r1",
-          "lockoutMin": 10,
           "updatedAt": 200,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 2
         }
       ]
     },
@@ -105,25 +97,25 @@
       "local": [
         {
           "id": "r1",
-          "lockoutMin": 30,
           "updatedAt": 300,
-          "deviceId": "dev-a"
+          "deviceId": "dev-a",
+          "maxNotDoneCount": 3
         }
       ],
       "remote": [
         {
           "id": "r1",
-          "lockoutMin": 60,
           "updatedAt": 200,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 6
         }
       ],
       "expect": [
         {
           "id": "r1",
-          "lockoutMin": 30,
           "updatedAt": 300,
-          "deviceId": "dev-a"
+          "deviceId": "dev-a",
+          "maxNotDoneCount": 3
         }
       ]
     },
@@ -132,25 +124,25 @@
       "local": [
         {
           "id": "r1",
-          "lockoutMin": 30,
           "updatedAt": 100,
-          "deviceId": "dev-a"
+          "deviceId": "dev-a",
+          "maxNotDoneCount": 3
         }
       ],
       "remote": [
         {
           "id": "r1",
-          "lockoutMin": 60,
           "updatedAt": 100,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 6
         }
       ],
       "expect": [
         {
           "id": "r1",
-          "lockoutMin": 60,
           "updatedAt": 100,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 6
         }
       ]
     },
@@ -159,25 +151,25 @@
       "local": [
         {
           "id": "r1",
-          "lockoutMin": 30,
           "updatedAt": 100,
-          "deviceId": "dev-c"
+          "deviceId": "dev-c",
+          "maxNotDoneCount": 3
         }
       ],
       "remote": [
         {
           "id": "r1",
-          "lockoutMin": 60,
           "updatedAt": 100,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 6
         }
       ],
       "expect": [
         {
           "id": "r1",
-          "lockoutMin": 30,
           "updatedAt": 100,
-          "deviceId": "dev-c"
+          "deviceId": "dev-c",
+          "maxNotDoneCount": 3
         }
       ]
     },
@@ -250,15 +242,15 @@
       "remote": [
         {
           "id": "r1",
-          "lockoutMin": 60,
           "updatedAt": 200,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 6
         }
       ],
       "expect": [
         {
           "id": "r1",
-          "lockoutMin": 30
+          "maxNotDoneCount": 3
         },
         {
           "id": "r3",
@@ -322,9 +314,9 @@
             "android:com.bili.app",
             "ios:remote-selection"
           ],
-          "lockoutMin": 60,
           "updatedAt": 200,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 6
         }
       ],
       "expect": [
@@ -336,9 +328,9 @@
             "ios:local-selection",
             "harmony:local-token"
           ],
-          "lockoutMin": 60,
           "updatedAt": 200,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "maxNotDoneCount": 6
         }
       ]
     },
@@ -490,15 +482,17 @@
           "id": "s1",
           "status": "ended",
           "updatedAt": 100,
-          "deviceId": "dev-a"
+          "deviceId": "dev-a",
+          "goalText": "本地版本"
         }
       ],
       "remote": [
         {
           "id": "s1",
-          "status": "expired",
           "updatedAt": 50,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "status": "ended",
+          "goalText": "远端版本"
         },
         {
           "id": "s2",
@@ -516,7 +510,8 @@
       "expect": [
         {
           "id": "s1",
-          "status": "ended"
+          "status": "ended",
+          "goalText": "本地版本"
         },
         {
           "id": "s2",
@@ -531,22 +526,25 @@
           "id": "s1",
           "status": "ended",
           "updatedAt": 50,
-          "deviceId": "dev-a"
+          "deviceId": "dev-a",
+          "goalText": "本地版本"
         }
       ],
       "remote": [
         {
           "id": "s1",
-          "status": "expired",
+          "status": "ended",
           "updatedAt": 100,
-          "deviceId": "dev-b"
+          "deviceId": "dev-b",
+          "goalText": "远端版本"
         }
       ],
       "expect": [
         {
           "id": "s1",
-          "status": "expired",
-          "deviceId": "dev-b"
+          "status": "ended",
+          "deviceId": "dev-b",
+          "goalText": "远端版本"
         }
       ]
     },
@@ -560,8 +558,9 @@
         },
         {
           "id": "s2",
-          "status": "expired",
-          "updatedAt": 100
+          "status": "ended",
+          "updatedAt": 100,
+          "goalText": "整理读书笔记"
         }
       ],
       "remote": [
@@ -572,8 +571,9 @@
         },
         {
           "id": "s2",
-          "status": "expired",
-          "updatedAt": 100
+          "status": "ended",
+          "updatedAt": 100,
+          "goalText": "整理读书笔记"
         }
       ],
       "expect": [
@@ -583,7 +583,8 @@
         },
         {
           "id": "s2",
-          "status": "expired"
+          "status": "ended",
+          "goalText": "整理读书笔记"
         }
       ]
     }

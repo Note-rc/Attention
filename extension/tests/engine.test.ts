@@ -89,10 +89,6 @@ function ruleDraft(over: Partial<GuardRule> = {}): GuardRule {
     ...createDefaultRule('r1', 'dev', 0),
     name: '视频网站',
     targets: [{ kind: 'web', value: 'youtube.com', addedAt: 0 }],
-    mode: 'ask',
-    durationOptionsMin: [5, 15, 30],
-    defaultDurationMin: 15,
-    lockoutMin: 30,
     ...over,
   }
 }
@@ -107,6 +103,8 @@ describe('engine', () => {
     const res = await env.engine.saveRule(ruleDraft(over))
     expect(res.ok).toBe(true)
   }
+  /** 开始一段 10 分钟询问间隔的会话 */
+  const begin = (ruleId = 'r1', url?: string) => env.engine.startGoal(ruleId, '看完那个教程', 10, url)
   const ytTab = (id = 1, active = true) => {
     env.platform.tabs.push({ id, url: 'https://www.youtube.com/watch?v=abc&t=1', active, windowFocused: true })
   }
@@ -161,102 +159,90 @@ describe('engine', () => {
       )
       expect(dup).toMatchObject({ ok: false, error: 'target_duplicate' })
 
-      const options = await env.engine.saveRule(ruleDraft({ id: 'r5', durationOptionsMin: [] }))
-      expect(options).toMatchObject({ ok: false, error: 'duration_options_invalid' })
-    })
-
-    it('档位会去重排序,默认时长落在档位内', async () => {
-      const res = await env.engine.saveRule(
-        ruleDraft({ durationOptionsMin: [30, 5, 5, 15], defaultDurationMin: 20 }),
-      )
-      expect(res.ok && res.rule.durationOptionsMin).toEqual([5, 15, 30])
-      expect(res.ok && res.rule.defaultDurationMin).toBe(15)
+      const interval = await env.engine.saveRule(ruleDraft({ id: 'r5', checkInIntervalMin: 0 }))
+      expect(interval).toMatchObject({ ok: false, error: 'interval_invalid' })
     })
   })
 
-  describe('时间控制', () => {
-    it('开始会话后放行,到期后拦截并锁定', async () => {
+  describe('会话与守门', () => {
+    it('开始会话后放行,到点询问,回答完成后回到守门', async () => {
       await addRule()
       ytTab()
       const gate = await env.engine.gateOpen('r1')
-      expect(gate).toMatchObject({ decision: 'gate', info: { mode: 'ask', durationOptionsMin: [5, 15, 30] } })
+      expect(gate).toMatchObject({ decision: 'gate', info: { checkInOptionsMin: [5, 10, 15], defaultCheckInMin: 15 } })
 
-      expect(await env.engine.startTime('r1', 15)).toMatchObject({ ok: true })
+      expect(await begin()).toMatchObject({ ok: true })
       expect(env.platform.dnr[0].action).toEqual({ type: 'allow' })
-      expect(env.platform.wake).toBe(env.clock.t + 15 * MIN)
+      expect(env.platform.wake).toBe(env.clock.t + 10 * MIN)
+      expect(await env.engine.gateOpen('r1')).toMatchObject({ decision: 'allow' })
 
-      env.clock.t += 15 * MIN
+      // 到点后只是询问,不会拦截,放行规则保持不变
+      env.clock.t += 10 * MIN
       await env.engine.tick()
+      expect(env.platform.navigations).toEqual([])
+      expect(env.platform.dnr[0].action).toEqual({ type: 'allow' })
+      expect(env.platform.wake).toBe(env.clock.t + 2 * MIN)
 
-      // 标签页被带到拦截页,地址里保留原始网址
-      expect(env.platform.navigations).toHaveLength(1)
-      expect(env.platform.navigations[0].url).toBe(
-        `${EXT}blocked.html?rule=r1&url=https://www.youtube.com/watch?v=abc&t=1`,
-      )
-      expect(env.platform.dnr[0].action).toMatchObject({ type: 'redirect' })
-      expect(String((env.platform.dnr[0].action as { redirect: { regexSubstitution: string } }).redirect.regexSubstitution)).toContain('blocked.html')
-      expect(await env.engine.gateOpen('r1')).toMatchObject({ decision: 'block' })
-
-      // 锁定期结束后恢复守门
-      env.clock.t += 30 * MIN
-      await env.engine.tick()
+      // 回答完成后会话结束,恢复守门
+      expect(await env.engine.answer('r1', 'done')).toMatchObject({ ok: true })
       expect(env.platform.dnr[0].action).toMatchObject({
         redirect: { regexSubstitution: expect.stringContaining('gate.html') },
       })
       expect(env.platform.wake).toBeNull()
     })
 
-    it('非法时长被拒绝', async () => {
+    it('不管用了多久都不会被拦截:一直不回答只会重复提醒', async () => {
       await addRule()
-      expect(await env.engine.startTime('r1', 7)).toMatchObject({ ok: false, error: 'invalid_duration' })
-      expect(await env.engine.startTime('nope', 5)).toMatchObject({ ok: false, error: 'not_found' })
+      ytTab()
+      await begin()
+      for (let i = 0; i < 10; i++) {
+        env.clock.t += 2 * MIN
+        await env.engine.tick()
+      }
+      expect(env.platform.navigations).toEqual([])
+      expect(env.platform.dnr[0].action).toEqual({ type: 'allow' })
+      expect((await env.engine.snapshot()).runtime.r1.session?.status).toBe('active')
+    })
+
+    it('非法间隔被拒绝', async () => {
+      await addRule()
+      expect(await env.engine.startGoal('r1', '看完那个教程', 7)).toMatchObject({ ok: false, error: 'invalid_interval' })
+      expect(await env.engine.startGoal('nope', '看完那个教程', 5)).toMatchObject({ ok: false, error: 'not_found' })
     })
 
     it('并发开始会话只会成功一次', async () => {
       await addRule()
-      const results = await Promise.all([env.engine.startTime('r1', 5), env.engine.startTime('r1', 15)])
+      const results = await Promise.all([
+        env.engine.startGoal('r1', '看完那个教程', 5),
+        env.engine.startGoal('r1', '整理读书笔记', 10),
+      ])
       expect(results.filter((r) => r.ok)).toHaveLength(1)
       expect(results.find((r) => !r.ok)).toMatchObject({ error: 'session_active' })
     })
 
-    it('Service Worker 重启后从存储恢复,并重新写入拦截规则', async () => {
+    it('Service Worker 重启后从存储恢复,并重新写入守门规则', async () => {
       await addRule()
-      await env.engine.startTime('r1', 15)
+      await begin()
       const restarted = env.makeEngine()
       env.platform.dnr = []
       env.platform.wake = null
       await restarted.init()
       expect(env.platform.dnr[0].action).toEqual({ type: 'allow' })
-      expect(env.platform.wake).toBe(env.clock.t + 15 * MIN)
-    })
-
-    it('紧急解锁:锁定期内可以开 5 分钟,次数用完后被拒绝', async () => {
-      await addRule()
-      await env.engine.startTime('r1', 5)
-      env.clock.t += 5 * MIN
-      await env.engine.tick()
-      expect(await env.engine.emergencyUnlock('r1')).toMatchObject({ ok: true })
-      expect(env.platform.dnr[0].action).toEqual({ type: 'allow' })
-      env.clock.t += 5 * MIN
-      await env.engine.tick()
-      expect(await env.engine.emergencyUnlock('r1')).toMatchObject({ ok: false, error: 'emergency_limit' })
-      const info = await env.engine.blockedInfo('r1')
-      expect(info?.emergencyLeft).toBe(0)
-      expect(info?.last?.status).toBe('expired')
+      expect(env.platform.wake).toBe(env.clock.t + 10 * MIN)
     })
   })
 
   describe('会话记录触发的网站', () => {
     const sessionOf = async () => (await env.engine.snapshot()).runtime.r1?.session
 
-    it('时间控制:带上网址时记下域名', async () => {
+    it('带上网址时记下域名', async () => {
       await addRule()
-      await env.engine.startTime('r1', 15, 'https://www.youtube.com/watch?v=abc')
+      await begin('r1', 'https://www.youtube.com/watch?v=abc')
       expect(await sessionOf()).toMatchObject({ targetValue: 'youtube.com', targetLabel: 'youtube.com' })
     })
 
-    it('计划目标:记下命中的网站', async () => {
-      await addRule({ mode: 'goal' })
+    it('移动端子域名同样记下主域名', async () => {
+      await addRule()
       await env.engine.startGoal('r1', '看完这个教程就走', 10, 'https://m.youtube.com/')
       expect(await sessionOf()).toMatchObject({ targetValue: 'youtube.com' })
     })
@@ -268,40 +254,31 @@ describe('engine', () => {
           { kind: 'web', value: 'youtube.com', pathPrefix: '/shorts', label: 'youtube.com/shorts', addedAt: 0 },
         ],
       })
-      await env.engine.startTime('r1', 15, 'https://www.youtube.com/shorts/abc')
+      await begin('r1', 'https://www.youtube.com/shorts/abc')
       expect(await sessionOf()).toMatchObject({ targetValue: 'youtube.com', targetLabel: 'youtube.com/shorts' })
     })
 
     it('没带网址或网址不在规则里时不记录', async () => {
       await addRule()
-      await env.engine.startTime('r1', 15)
+      await begin()
       const s = await sessionOf()
       expect(s?.targetValue).toBeUndefined()
       expect(s?.targetLabel).toBeUndefined()
     })
 
-    it('紧急解锁的会话也记下网站', async () => {
-      await addRule()
-      await env.engine.startTime('r1', 5, 'https://youtube.com/')
-      env.clock.t += 5 * MIN
-      await env.engine.tick()
-      await env.engine.emergencyUnlock('r1', 'https://youtube.com/')
-      expect(await sessionOf()).toMatchObject({ emergency: true, targetValue: 'youtube.com' })
-    })
-
     it('记录会随会话进入历史', async () => {
       await addRule()
-      await env.engine.startTime('r1', 5, 'https://youtube.com/')
+      await begin('r1', 'https://youtube.com/')
       env.clock.t += 5 * MIN
-      await env.engine.tick()
+      await env.engine.finish('r1', 'done')
       const { sessions } = await env.engine.snapshot()
-      expect(sessions[0]).toMatchObject({ status: 'expired', targetValue: 'youtube.com' })
+      expect(sessions[0]).toMatchObject({ status: 'ended', targetValue: 'youtube.com' })
     })
   })
 
   describe('计划目标', () => {
     beforeEach(async () => {
-      await addRule({ mode: 'goal', maxNotDoneCount: 2 })
+      await addRule({ maxNotDoneCount: 2 })
     })
 
     it('目标太短被拒绝', async () => {
@@ -317,7 +294,7 @@ describe('engine', () => {
       expect(env.platform.sent).toContainEqual({ tabId: 1, message: { type: 'state-changed' } })
       expect(env.platform.notifications).toHaveLength(0)
       const state = await env.engine.pageState('https://www.youtube.com/watch?v=abc')
-      expect(state).toMatchObject({ mode: 'goal', phase: 'checkIn', goalText: '看完那个教程' })
+      expect(state).toMatchObject({ phase: 'checkIn', goalText: '看完那个教程' })
     })
 
     it('没有可见的标签页时用通知兜底,回答和点击正文都会清理通知', async () => {
@@ -386,7 +363,7 @@ describe('engine', () => {
     })
   })
 
-  describe('兜底拦截(重定向规则漏掉的导航)', () => {
+  describe('兜底守门(重定向规则漏掉的导航)', () => {
     const URL_YT = 'https://www.youtube.com/watch?v=abc&t=1'
 
     it('没有会话时把标签页送去守门页,保留原始网址', async () => {
@@ -399,23 +376,9 @@ describe('engine', () => {
     it('有进行中的会话时放行', async () => {
       await addRule()
       ytTab(5)
-      await env.engine.startTime('r1', 15)
+      await begin()
       await env.engine.guardTab(5, URL_YT)
       expect(env.platform.navigations).toEqual([])
-    })
-
-    it('锁定期内送去拦截页', async () => {
-      await addRule()
-      ytTab(5)
-      await env.engine.startTime('r1', 15)
-      env.clock.t += 15 * MIN
-      await env.engine.tick()
-      // 到期时已有的标签页会被带去拦截页;模拟用户在锁定期里又打开了目标网站
-      env.platform.navigations = []
-      env.platform.tabs = []
-      ytTab(6)
-      await env.engine.guardTab(6, URL_YT)
-      expect(env.platform.navigations).toEqual([{ tabId: 6, url: `${EXT}blocked.html?rule=r1&url=${URL_YT}` }])
     })
 
     it('没命中规则、扩展自己的页面、已停用的规则都不处理', async () => {
@@ -441,7 +404,7 @@ describe('engine', () => {
     it('关闭全部目标标签页超过宽限期后会话结束,期间回来则继续', async () => {
       await addRule({ graceLeaveSec: 60 })
       ytTab()
-      await env.engine.startTime('r1', 30)
+      await begin('r1')
 
       env.platform.tabs = []
       await env.engine.tabsChanged()
@@ -470,7 +433,7 @@ describe('engine', () => {
         active: true,
         windowFocused: true,
       })
-      await env.engine.startTime('r1', 15)
+      await begin('r1')
       await env.engine.tabsChanged()
       expect((await env.engine.snapshot()).runtime.r1.session?.leftAt).toBeUndefined()
     })
@@ -478,7 +441,7 @@ describe('engine', () => {
     it('命中会话的标签页会被注入浮层', async () => {
       await addRule()
       ytTab(3)
-      await env.engine.startTime('r1', 15)
+      await begin('r1')
       await env.engine.tabsChanged()
       expect(env.platform.injected).toEqual([3])
     })
@@ -489,8 +452,8 @@ describe('engine', () => {
       it('目标标签页挂在后台算离开,时间暂停;切回来后顺延', async () => {
         await addRule()
         ytTab(1, false)
-        await env.engine.startTime('r1', 15)
-        const deadline = (await session())?.deadlineAt as number
+        await begin('r1')
+        const next = (await session())?.nextCheckInAt as number
 
         await env.engine.tabsChanged()
         expect((await session())?.leftAt).toBe(env.clock.t)
@@ -499,18 +462,18 @@ describe('engine', () => {
         // 在后台挂了 5 分钟(在默认的 10 分钟宽限期内),会话没有到期,也没有消耗时间
         env.clock.t += 5 * MIN
         await env.engine.tick()
-        expect(await session()).toMatchObject({ status: 'active', deadlineAt: deadline })
+        expect(await session()).toMatchObject({ status: 'active', nextCheckInAt: next })
 
         env.platform.tabs[0].active = true
         await env.engine.tabsChanged()
         expect((await session())?.leftAt).toBeUndefined()
-        expect((await session())?.deadlineAt).toBe(deadline + 5 * MIN)
+        expect((await session())?.nextCheckInAt).toBe(next + 5 * MIN)
       })
 
       it('离开与返回时通知该规则的标签页刷新浮层,避免角标停留在旧状态', async () => {
         await addRule()
         ytTab(1)
-        await env.engine.startTime('r1', 15)
+        await begin('r1')
         env.platform.sent = []
 
         // 没有状态变化时不发消息
@@ -535,7 +498,7 @@ describe('engine', () => {
         await addRule()
         ytTab(1)
         env.platform.tabs.push({ id: 2, url: 'https://example.com/', active: false, windowFocused: true })
-        await env.engine.startTime('r1', 15)
+        await begin('r1')
         await env.engine.tabsChanged()
         expect((await session())?.leftAt).toBeUndefined()
 
@@ -553,7 +516,7 @@ describe('engine', () => {
       it('窗口失去焦点算离开,超过宽限期会话结束', async () => {
         await addRule({ graceLeaveSec: 60 })
         ytTab(1)
-        await env.engine.startTime('r1', 15)
+        await begin('r1')
 
         env.platform.tabs[0].windowFocused = false
         await env.engine.tabsChanged()
@@ -569,7 +532,7 @@ describe('engine', () => {
       it('拿不到窗口焦点信息时,当前标签页仍算在使用', async () => {
         await addRule()
         env.platform.tabs.push({ id: 1, url: 'https://www.youtube.com/', active: true })
-        await env.engine.startTime('r1', 15)
+        await begin('r1')
         await env.engine.tabsChanged()
         expect((await session())?.leftAt).toBeUndefined()
       })
@@ -578,7 +541,7 @@ describe('engine', () => {
         await addRule()
         ytTab(1, false)
         env.platform.tabs[0].audible = true
-        await env.engine.startTime('r1', 15)
+        await begin('r1')
         await env.engine.tabsChanged()
         expect((await session())?.leftAt).toBeUndefined()
 
@@ -594,8 +557,8 @@ describe('engine', () => {
         )
         ytTab(1, false)
         env.platform.tabs.push({ id: 2, url: 'https://www.bilibili.com/', active: true, windowFocused: true })
-        await env.engine.startTime('r1', 15)
-        await env.engine.startTime('r2', 15)
+        await begin('r1')
+        await begin('r2')
         await env.engine.tabsChanged()
 
         const snap = await env.engine.snapshot()
@@ -607,7 +570,7 @@ describe('engine', () => {
         await addRule()
         ytTab(3, false)
         ytTab(4, true)
-        await env.engine.startTime('r1', 15)
+        await begin('r1')
         await env.engine.tabsChanged()
         expect(env.platform.injected).toEqual([4])
       })
@@ -624,7 +587,7 @@ describe('engine', () => {
           ...over,
         }),
       )
-    /** 取出范围大(youtube.com)和范围小(youtube.com/shorts)两条拦截规则 */
+    /** 取出范围大(youtube.com)和范围小(youtube.com/shorts)两条守门规则 */
     const pair = () => {
       const wide = env.platform.dnr.find((r) => r.condition.regexFilter === '^https?://.*')
       const narrow = env.platform.dnr.find((r) => r.condition.regexFilter.includes('/shorts'))
@@ -637,7 +600,7 @@ describe('engine', () => {
     it('范围大的规则有会话时,范围小的规则照样守门', async () => {
       await addRule()
       await shorts()
-      await env.engine.startTime('r1', 15)
+      await begin('r1')
 
       const { wide, narrow } = pair()
       expect(wide.action.type).toBe('allow')
@@ -645,24 +608,10 @@ describe('engine', () => {
       expect(narrow.priority).toBeGreaterThan(wide.priority)
     })
 
-    it('范围大的规则有会话时,范围小的规则被锁定也照样拦截', async () => {
-      await addRule()
-      await shorts()
-      await env.engine.startTime('r2', 5)
-      env.clock.t += 5 * MIN
-      await env.engine.tick()
-      await env.engine.startTime('r1', 15)
-
-      const { wide, narrow } = pair()
-      expect(wide.action.type).toBe('allow')
-      expect(target(narrow)).toContain('blocked.html?rule=r2')
-      expect(narrow.priority).toBeGreaterThan(wide.priority)
-    })
-
     it('范围小的规则有会话时放行,范围大的规则守门不影响它', async () => {
       await addRule()
       await shorts()
-      await env.engine.startTime('r2', 15)
+      await begin('r2')
 
       const { wide, narrow } = pair()
       expect(narrow.action.type).toBe('allow')
@@ -674,13 +623,13 @@ describe('engine', () => {
   describe('规则修改', () => {
     it('放宽和收紧都立即生效', async () => {
       await addRule()
-      const loosen = await env.engine.saveRule(ruleDraft({ lockoutMin: 0 }))
+      const loosen = await env.engine.saveRule(ruleDraft({ maxNotDoneCount: 10 }))
       expect(loosen).toMatchObject({ ok: true })
-      expect((await env.engine.snapshot()).rules[0].lockoutMin).toBe(0)
+      expect((await env.engine.snapshot()).rules[0].maxNotDoneCount).toBe(10)
       expect(env.platform.wake).toBeNull()
 
-      await env.engine.saveRule(ruleDraft({ lockoutMin: 60 }))
-      expect((await env.engine.snapshot()).rules[0].lockoutMin).toBe(60)
+      await env.engine.saveRule(ruleDraft({ maxNotDoneCount: 1 }))
+      expect((await env.engine.snapshot()).rules[0].maxNotDoneCount).toBe(1)
     })
 
     it('没有实际变化时不刷新更新时间', async () => {
@@ -691,9 +640,9 @@ describe('engine', () => {
       expect((await env.engine.snapshot()).rules[0].updatedAt).toBe(before.updatedAt)
     })
 
-    it('停用规则:立即结束进行中的会话并撤销拦截', async () => {
+    it('停用规则:立即结束进行中的会话并撤销守门', async () => {
       await addRule()
-      await env.engine.startTime('r1', 30)
+      await begin()
       await env.engine.saveRule(ruleDraft({ enabled: false }))
       const snap = await env.engine.snapshot()
       expect(snap.runtime.r1).toBeUndefined()
@@ -703,7 +652,7 @@ describe('engine', () => {
 
     it('删除规则:立即结束进行中的会话', async () => {
       await addRule()
-      await env.engine.startTime('r1', 30)
+      await begin()
       await env.engine.saveRule(ruleDraft({ deleted: true }))
       const snap = await env.engine.snapshot()
       expect(snap.runtime.r1).toBeUndefined()
@@ -722,7 +671,9 @@ describe('engine', () => {
       const old = (id: string, status: string) => ({
         id,
         ruleId: 'r1',
-        mode: 'goal',
+        goalText: '写完周报',
+        checkInIntervalMin: 10,
+        nextCheckInAt: 3,
         startedAt: 1,
         endedAt: 2,
         checkIns: [],
@@ -732,21 +683,60 @@ describe('engine', () => {
         updatedAt: 3,
         deleted: false,
       })
-      env.kv.data.sessions = [old('s1', 'completed'), old('s2', 'abandoned'), old('s3', 'expired')]
+      env.kv.data.sessions = [old('s1', 'completed'), old('s2', 'abandoned')]
       const snap = await env.makeEngine().snapshot()
-      expect(snap.sessions.map((s) => s.status)).toEqual(['ended', 'ended', 'expired'])
+      expect(snap.sessions.map((s) => s.status)).toEqual(['ended', 'ended'])
+    })
+
+    it('旧版本的时间控制会话、限时规则字段、锁定与紧急解锁记录在读取时被清掉', async () => {
+      await addRule()
+      const legacy = (id: string, extra: object) => ({
+        id,
+        ruleId: 'r1',
+        startedAt: 1,
+        endedAt: 2,
+        checkIns: [],
+        deviceId: 'dev',
+        schemaVersion: 1,
+        updatedAt: 3,
+        deleted: false,
+        ...extra,
+      })
+      env.kv.data.sessions = [
+        legacy('time-expired', { mode: 'time', status: 'expired', deadlineAt: 2 }),
+        legacy('time-ended', { mode: 'time', status: 'ended', deadlineAt: 2 }),
+        legacy('goal', { mode: 'goal', status: 'ended', goalText: '写完周报', checkInIntervalMin: 10, nextCheckInAt: 3 }),
+      ]
+      const rules = env.kv.data.rules as Array<Record<string, unknown>>
+      Object.assign(rules[0], {
+        mode: 'ask',
+        defaultDurationMin: 15,
+        durationOptionsMin: [5, 15],
+        lockoutMin: 30,
+        strictness: 'friction',
+      })
+      env.kv.data.runtime = {
+        r1: { ruleId: 'r1', lockedUntil: env.clock.t + 10 * MIN, emergencyDay: '2026-01-01', emergencyUsed: 1 },
+        r2: { ruleId: 'r2', session: legacy('running', { mode: 'time', status: 'active', deadlineAt: env.clock.t + MIN }) },
+      }
+
+      const snap = await env.makeEngine().snapshot()
+      expect(snap.sessions.map((s) => s.id)).toEqual(['goal'])
+      for (const k of ['mode', 'defaultDurationMin', 'durationOptionsMin', 'lockoutMin', 'strictness']) {
+        expect(k in snap.rules[0], k).toBe(false)
+      }
+      expect(snap.runtime).toEqual({})
     })
 
     it('旧版本留下的冷静期数据在读取时被丢弃', async () => {
       await addRule()
       const rules = env.kv.data.rules as Array<Record<string, unknown>>
       const settings = env.kv.data.settings as Record<string, unknown>
-      rules[0].pendingChange = { patch: { lockoutMin: 0 }, effectiveAt: env.clock.t + MIN }
+      rules[0].pendingChange = { patch: { maxNotDoneCount: 1 }, effectiveAt: env.clock.t + MIN }
       settings.cooldownMin = 10
       settings.pendingCooldown = { value: 0, effectiveAt: env.clock.t + MIN }
 
       const snap = await env.makeEngine().snapshot()
-      expect(snap.rules[0].lockoutMin).toBe(30)
       expect('pendingChange' in snap.rules[0]).toBe(false)
       expect('cooldownMin' in snap.settings).toBe(false)
       expect('pendingCooldown' in snap.settings).toBe(false)
@@ -756,9 +746,9 @@ describe('engine', () => {
   describe('今日统计', () => {
     it('守门页展示今天的次数和用时', async () => {
       await addRule()
-      await env.engine.startTime('r1', 5)
+      await begin()
       env.clock.t += 5 * MIN
-      await env.engine.tick()
+      await env.engine.finish('r1', 'done')
       env.clock.t += 30 * MIN
       await env.engine.tick()
       const g = await env.engine.gateOpen('r1')
@@ -768,12 +758,12 @@ describe('engine', () => {
     it('守门页同时给出全部规则合计的今日投入,含别的规则进行中的会话', async () => {
       await addRule()
       await addRule({ id: 'r2', name: '另一个', targets: [{ kind: 'web', value: 'bilibili.com', addedAt: 0 }] })
-      await env.engine.startTime('r1', 5)
+      await begin()
       env.clock.t += 5 * MIN
-      await env.engine.tick()
+      await env.engine.finish('r1', 'done')
       env.clock.t += 30 * MIN
       await env.engine.tick()
-      await env.engine.startTime('r2', 5)
+      await begin('r2')
       env.clock.t += 3 * MIN
       const g = await env.engine.gateOpen('r1')
       expect(g).toMatchObject({
@@ -786,7 +776,7 @@ describe('engine', () => {
   describe('导入导出', () => {
     it('导出后在另一台设备导入得到相同的规则', async () => {
       await addRule()
-      await env.engine.startTime('r1', 5)
+      await begin()
       const { json } = await env.engine.exportData()
 
       const other = setup()
@@ -824,12 +814,12 @@ describe('engine', () => {
       expect(await env.engine.importData('{"version":2}')).toMatchObject({ ok: false, error: 'invalid_json' })
       expect(await env.engine.importData('{"version":1,"rules":[{"id":1}]}')).toMatchObject({ ok: false })
       const { json } = await env.engine.exportData()
-      const badMode = JSON.parse(json)
-      badMode.rules[0].mode = 'invalid'
-      expect(await env.engine.importData(JSON.stringify(badMode))).toMatchObject({ ok: false, error: 'invalid_json' })
-      const badLockout = JSON.parse(json)
-      badLockout.rules[0].lockoutMin = -5
-      expect(await env.engine.importData(JSON.stringify(badLockout))).toMatchObject({ ok: false, error: 'invalid_json' })
+      const badInterval = JSON.parse(json)
+      badInterval.rules[0].checkInIntervalMin = -5
+      expect(await env.engine.importData(JSON.stringify(badInterval))).toMatchObject({ ok: false, error: 'invalid_json' })
+      const badGrace = JSON.parse(json)
+      badGrace.rules[0].graceLeaveSec = -5
+      expect(await env.engine.importData(JSON.stringify(badGrace))).toMatchObject({ ok: false, error: 'invalid_json' })
       expect((await env.engine.snapshot()).rules).toHaveLength(1)
     })
 
@@ -843,16 +833,16 @@ describe('engine', () => {
       expect((await env.engine.snapshot()).rules.map((r) => r.id)).toEqual(['r1', 'r-other-device'])
     })
 
-    it('导入时更新的一方整条记录覆盖,放宽的改动立即生效', async () => {
+    it('导入时更新的一方整条记录覆盖', async () => {
       await addRule()
       const { json } = await env.engine.exportData()
       const data = JSON.parse(json)
-      data.rules[0].lockoutMin = 0
+      data.rules[0].maxNotDoneCount = 7
       data.rules[0].updatedAt += 1000
       data.rules[0].deviceId = 'zzz'
       await env.engine.importData(JSON.stringify(data))
       const snap = await env.engine.snapshot()
-      expect(snap.rules[0].lockoutMin).toBe(0)
+      expect(snap.rules[0].maxNotDoneCount).toBe(7)
     })
 
     it('旧版本导出的会话状态在导入时转换为自己结束', async () => {
@@ -860,7 +850,9 @@ describe('engine', () => {
       const old = (id: string, status: string) => ({
         id,
         ruleId: 'r1',
-        mode: 'goal',
+        goalText: '写完周报',
+        checkInIntervalMin: 10,
+        nextCheckInAt: t,
         startedAt: t - 2,
         endedAt: t - 1,
         checkIns: [],
@@ -876,21 +868,59 @@ describe('engine', () => {
       expect(snap.sessions.map((s) => s.status)).toEqual(['ended', 'ended'])
     })
 
+    it('旧版本导出的时间控制会话被丢弃,限时规则字段被忽略', async () => {
+      const t = env.clock.t
+      const base = {
+        ruleId: 'r1',
+        startedAt: t - 2,
+        endedAt: t - 1,
+        checkIns: [],
+        deviceId: 'chrome-1',
+        schemaVersion: 1,
+        updatedAt: t,
+        deleted: false,
+      }
+      const data = {
+        version: 1,
+        rules: [
+          {
+            ...ruleDraft({ id: 'r9', targets: [{ kind: 'web', value: 'bilibili.com', addedAt: 0 }] }),
+            mode: 'ask',
+            defaultDurationMin: 15,
+            durationOptionsMin: [5, 15],
+            lockoutMin: 30,
+            strictness: 'friction',
+          },
+        ],
+        sessions: [
+          { ...base, id: 'old-time', mode: 'time', status: 'expired', deadlineAt: t },
+          { ...base, id: 'old-time-ended', mode: 'time', status: 'ended', deadlineAt: t },
+          { ...base, id: 'goal', mode: 'goal', status: 'ended', goalText: '写完周报', checkInIntervalMin: 10, nextCheckInAt: t },
+        ],
+      }
+      expect(await env.engine.importData(JSON.stringify(data))).toMatchObject({ ok: true, rules: 1, sessions: 1 })
+      const snap = await env.engine.snapshot()
+      expect(snap.sessions.map((s) => s.id)).toEqual(['goal'])
+      for (const k of ['mode', 'defaultDurationMin', 'durationOptionsMin', 'lockoutMin', 'strictness']) {
+        expect(k in snap.rules[0], k).toBe(false)
+      }
+    })
+
     it('旧版本导出的冷静期字段在导入时被丢弃', async () => {
       await addRule()
       const { json } = await env.engine.exportData()
       const data = JSON.parse(json)
-      data.rules[0].lockoutMin = 5
+      data.rules[0].maxNotDoneCount = 5
       data.rules[0].updatedAt += 1000
       data.rules[0].deviceId = 'zzz'
-      data.rules[0].pendingChange = { patch: { lockoutMin: 0 }, effectiveAt: 1 }
+      data.rules[0].pendingChange = { patch: { maxNotDoneCount: 1 }, effectiveAt: 1 }
       data.settings.cooldownMin = 10
       data.settings.pendingCooldown = { value: 0, effectiveAt: 1 }
       data.settings.updatedAt += 1000
       data.settings.deviceId = 'zzz'
       await env.engine.importData(JSON.stringify(data))
       const snap = await env.engine.snapshot()
-      expect(snap.rules[0].lockoutMin).toBe(5)
+      expect(snap.rules[0].maxNotDoneCount).toBe(5)
       expect('pendingChange' in snap.rules[0]).toBe(false)
       expect('cooldownMin' in snap.settings).toBe(false)
       expect('pendingCooldown' in snap.settings).toBe(false)
@@ -903,8 +933,8 @@ describe('engine', () => {
     it('锁屏期间暂停计时(即使窗口仍有焦点),宽限期内唤醒后顺延继续', async () => {
       await addRule({ graceLeaveSec: 1800 })
       ytTab(1)
-      expect(await env.engine.startTime('r1', 15)).toMatchObject({ ok: true })
-      const deadline = (await env.engine.snapshot()).runtime.r1.session?.deadlineAt as number
+      expect(await begin('r1')).toMatchObject({ ok: true })
+      const next = (await env.engine.snapshot()).runtime.r1.session?.nextCheckInAt as number
 
       env.platform.screenLocked = true
       await env.engine.tabsChanged()
@@ -919,14 +949,14 @@ describe('engine', () => {
       await env.engine.tabsChanged()
       const session = (await env.engine.snapshot()).runtime.r1.session
       expect(session?.leftAt).toBeUndefined()
-      expect(session?.deadlineAt).toBe(deadline + 20 * MIN)
+      expect(session?.nextCheckInAt).toBe(next + 20 * MIN)
       expect(env.platform.navigations).toEqual([])
     })
 
     it('锁屏超过宽限期会话结束,已打开的受控标签页被带回守门页', async () => {
       await addRule({ graceLeaveSec: 60 })
       ytTab(1)
-      await env.engine.startTime('r1', 15)
+      await begin('r1')
 
       env.platform.screenLocked = true
       await env.engine.tabsChanged()
@@ -937,10 +967,10 @@ describe('engine', () => {
       expect(env.platform.navigations).toEqual([{ tabId: 1, url: `${EXT}gate.html?rule=r1&url=${URL_YT}` }])
     })
 
-    it('唤醒时仍停留在无会话或已锁定的受控标签页,会被立即拦截且不重复跳转', async () => {
+    it('唤醒时仍停留在无会话的受控标签页,会被立即送去守门页且不重复跳转', async () => {
       await addRule({ graceLeaveSec: 60 })
       ytTab(1)
-      await env.engine.startTime('r1', 15)
+      await begin('r1')
 
       // 锁屏后直接睡眠,未触发 tick 就唤醒
       env.platform.screenLocked = true
@@ -950,20 +980,9 @@ describe('engine', () => {
       await env.engine.tabsChanged()
 
       expect(env.platform.navigations).toEqual([{ tabId: 1, url: `${EXT}gate.html?rule=r1&url=${URL_YT}` }])
-
-      // 锁定期内唤醒时停留在受控标签页应跳去拦截页
-      env.platform.navigations = []
-      env.platform.tabs = [{ id: 2, url: URL_YT, active: true, windowFocused: true }]
-      await env.engine.startTime('r1', 5)
-      env.clock.t += 5 * MIN
-      await env.engine.tick()
-      env.platform.navigations = []
-      env.platform.tabs = [{ id: 2, url: URL_YT, active: true, windowFocused: true }]
-      await env.engine.tabsChanged()
-      expect(env.platform.navigations).toEqual([{ tabId: 2, url: `${EXT}blocked.html?rule=r1&url=${URL_YT}` }])
     })
 
-    it('Service Worker 唤醒重启 init() 时,拦截当前仍停留在受控页面的标签页', async () => {
+    it('Service Worker 唤醒重启 init() 时,把当前仍停留在受控页面的标签页送去守门页', async () => {
       await addRule()
       ytTab(1)
       const restarted = env.makeEngine()
@@ -987,12 +1006,12 @@ describe('engine', () => {
         decision: 'gate',
       })
       expect(
-        await handleMessage(env.engine, { type: 'session:startTime', ruleId: 'r1', durationMin: 5 }),
+        await handleMessage(env.engine, { type: 'session:startGoal', ruleId: 'r1', goalText: '看完那个教程', intervalMin: 5 }),
       ).toMatchObject({ ok: true })
       expect(await handleMessage(env.engine, { type: 'page:tick' })).toEqual({ ok: true })
       expect(
         await handleMessage(env.engine, { type: 'page:getState', url: 'https://youtube.com/' }),
-      ).toMatchObject({ mode: 'time', phase: 'timeSession' })
+      ).toMatchObject({ phase: 'goalSession' })
     })
   })
 })

@@ -46,12 +46,10 @@ flowchart LR
 下面这些已经落到 [session-fsm.md](../spec/session-fsm.md)(「托管平台约定」)、[merge.md](../spec/merge.md) 与 `fsm-managed.json`,四端实现(Chrome / Android / iOS FocusCore / 鸿蒙 core)已对齐;现有 Android / Chrome 行为不变:
 
 1. **不发 `leave` / `return`**:检测不到前台与离开,`graceLeaveSec` 在这两端不生效,设置里隐藏。
-2. **新增事件 `usageDue { at }`**:系统确认已用满当前计时段。
-   - 时间控制会话:等同到期 → `expired` + 按 `lockoutMin` 锁定 + `block{expired}`。当系统只能延迟感知(如鸿蒙经拦截页 `want` 推断)时,`endedAt` 取 `min(at, deadlineAt)` 作为上界,并据此计算 `lockedUntil = endedAt + lockoutMin * 60000`,与 Chrome / Android 对齐,避免用户几小时后返回时被延迟误锁。
-   - 目标会话且未在询问中:进入询问 → `promptCheckIn`。
-3. **`deadlineAt` 作墙钟兜底**:系统回调丢失时由 `tick` 或平台日程到期回调补上;与系统用量取较早者生效。离开期间墙钟不暂停,比 Android 更严——写进规格。
-4. **导出 / 导入与校验**:导出过滤仅本设备的 `ios` / `harmony` 目标;导入校验字段类型、`mode` / `strictness` 枚举及数值范围,但不因跨设备合并触发 `target_conflict`。**设备本地目标在合并时只保留本机的**:远端规则胜出整条替换时,本机已选好的 `ios` / `harmony` token 会保留,远端携带的丢弃(`merge.json` 里“设备本地目标”开头的用例)。
-5. **测试向量** `fsm-managed.json` 覆盖 `usageDue`(含 `at > deadlineAt` 延迟结算场景);已有向量不动。
+2. **新增事件 `usageDue { at }`**:系统确认已到目标会话的询问时刻。先结算,若会话仍在进行且没有在等待回答,就进入询问(`promptCheckIn`);已在等待回答或没有会话时无变化,不产生 `rejected`。
+3. **`nextCheckInAt` 作墙钟兜底**:系统回调丢失或延迟时由 `tick` 或平台日程到期回调补上;与系统用量取较早者生效。离开期间墙钟不暂停,比 Android 更严——写进规格。
+4. **导出 / 导入与校验**:导出过滤仅本设备的 `ios` / `harmony` 目标;导入校验字段类型及数值范围,但不因跨设备合并触发 `target_conflict`;旧版本的限定时长会话读入时直接丢弃。**设备本地目标在合并时只保留本机的**:远端规则胜出整条替换时,本机已选好的 `ios` / `harmony` token 会保留,远端携带的丢弃(`merge.json` 里“设备本地目标”开头的用例)。
+5. **测试向量** `fsm-managed.json` 覆盖 `usageDue`(含延迟处理、重复回调、没有会话);已有向量不动。
 
 ## 分阶段交付
 
@@ -61,7 +59,7 @@ flowchart LR
 
 - 规格补充与 `fsm-managed.json`
 - iOS:`FocusCore` 通过全部向量(`swift run FocusCoreVectorRunner`,完整工具链下也可 `swift test`);SwiftUI 配置界面待做
-- 鸿蒙:`core` HAR + Hypium 通过全部向量(宿主机用兼容 shim 跑过);`soft` / `guard` 两个产物、`GuardKitEnforcer`、守护扩展(后台结算 + 通知)、按使用量计时和完整界面(规则 / 统计 / 设置 + 规则编辑 / 守门 / 冷静期 / 询问,中英文)均已用 DevEco 编译,`guard` 已在真机逐项验证;导出 / 导入未做,全屏视频打断与英文界面实机待验证
+- 鸿蒙:`core` HAR + Hypium 通过全部向量(宿主机用兼容 shim 跑过);`soft` / `guard` 两个产物、`GuardKitEnforcer`、守护扩展(后台结算 + 通知)和完整界面(规则 / 统计 / 设置 + 规则编辑 / 守门 / 询问,中英文)已在移除限定时长之前用 DevEco 编译、`guard` 已在真机逐项验证;移除限定时长后的改动目前只过了宿主机类型检查与核心测试,待重新用 DevEco 编译与真机回归;导出 / 导入未做,全屏视频打断与英文界面实机待验证
 
 ### 第二阶段(账号与权益到位后)
 

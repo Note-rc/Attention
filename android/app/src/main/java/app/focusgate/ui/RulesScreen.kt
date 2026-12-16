@@ -140,16 +140,13 @@ fun RulesScreen(
         items(rules, key = { it.id }) { rule ->
             val runtime = state.runtime[rule.id]
             val live = runtime?.session?.status == SessionStatus.ACTIVE
-            val lockedUntil = runtime?.lockedUntil?.takeIf { it > now }
 
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(rule.name, style = MaterialTheme.typography.titleMedium)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Badge(modeLabel(rule.mode))
                             if (live) Badge(stringResource(R.string.rules_badge_live), Tone.OK)
-                            if (lockedUntil != null) Badge(stringResource(R.string.rules_badge_locked, formatCountdown(lockedUntil - now)), Tone.DANGER)
                             if (!rule.enabled) Badge(stringResource(R.string.rules_badge_disabled), Tone.WARN)
                         }
                     }

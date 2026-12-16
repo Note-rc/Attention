@@ -15,12 +15,6 @@ export function isValidImportPayload(data: ExportPayload): boolean {
       const len = goalLength(r.name)
       if (len === 0 || len > 30) return false
     }
-    if (r.durationOptionsMin.length === 0) return false
-    for (const d of r.durationOptionsMin) {
-      if (!isIntInRange(d, 1, 1440)) return false
-    }
-    if (!isIntInRange(r.defaultDurationMin, 1, 1440)) return false
-    if (!isIntInRange(r.lockoutMin, 0, 1440)) return false
     if (!isIntInRange(r.checkInIntervalMin, 1, 120)) return false
     if (!isIntInRange(r.graceLeaveSec, 0, 3600)) return false
     if (!isIntInRange(r.maxNotDoneCount, 1, 20)) return false

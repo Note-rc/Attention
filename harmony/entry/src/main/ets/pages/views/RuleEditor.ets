@@ -1,37 +1,18 @@
-import { LengthMetrics } from '@kit.ArkUI'
-import {
-  DurationPlan,
-  GuardRule,
-  GuardTarget,
-  harmonyTokensOf,
-  maxDurationChoices,
-  maxDurationOf,
-  optionsForMax,
-} from '@focusgate/core'
+import { GuardRule, GuardTarget, harmonyTokensOf } from '@focusgate/core'
 import { AppController, SaveRuleResult } from '../../app/AppController'
 import {
   COLOR_CARD,
   COLOR_DANGER,
   COLOR_MUTED,
-  Chip,
   PageHeader,
   NumberStepper,
-  durationRes,
   errorRes,
   hostContextOf,
-  modeRes,
-  strictHintRes,
-  strictRes,
 } from './Common'
 
-/** 时长档位的候选;规则里已有的其它档位也会一并显示 */
-const DURATION_PRESETS: number[] = [5, 10, 15, 20, 30, 45, 60, 90, 120]
-const MODES: string[] = ['time', 'goal', 'ask']
-const STRICTNESS: string[] = ['relaxed', 'friction', 'none']
-
 /**
- * 规则编辑页(新建与编辑共用)。默认只露出应用、方式和一项主参数(每次最长时长,计划目标则是回看间隔上限);
- * 名称、档位明细、冷静期、连续未完成次数、严格程度与启用开关收进默认折叠的「更多设置」
+ * 规则编辑页(新建与编辑共用)。默认只露出应用和一项主参数(回看间隔上限);
+ * 名称、连续未完成次数与启用开关收进默认折叠的「更多设置」
  * ruleId: 要编辑的规则 ID,空串表示新建
  * pathStack: 外层导航栈
  */
@@ -41,13 +22,8 @@ export struct RuleEditor {
   pathStack: NavPathStack = new NavPathStack()
   @State isNew: boolean = true
   @State name: string = ''
-  @State mode: string = 'ask'
-  @State options: number[] = []
-  @State defaultMin: number = 15
-  @State lockoutMin: number = 30
   @State intervalMin: number = 15
   @State maxNotDone: number = 3
-  @State strictness: string = 'friction'
   @State ruleEnabled: boolean = true
   @State tokens: string[] = []
   @State errorCode: string = ''
@@ -68,55 +44,11 @@ export struct RuleEditor {
     const rule = existing ?? controller.newRuleDraft('')
     this.base = rule
     this.name = rule.name
-    this.mode = rule.mode
-    this.options = rule.durationOptionsMin.slice()
-    this.defaultMin = rule.defaultDurationMin
-    this.lockoutMin = rule.lockoutMin
     this.intervalMin = rule.checkInIntervalMin
     this.maxNotDone = rule.maxNotDoneCount
-    this.strictness = rule.strictness
     this.ruleEnabled = rule.enabled
     this.tokens = harmonyTokensOf(rule)
     this.appsLocked = !this.isNew && controller.phaseOfRule(rule.id) !== 'idle'
-  }
-
-  private durationChoices(): number[] {
-    const out: number[] = DURATION_PRESETS.slice()
-    for (const d of this.options) {
-      if (out.indexOf(d) < 0) out.push(d)
-    }
-    out.sort((a: number, b: number) => a - b)
-    return out
-  }
-
-  private toggleDuration(minutes: number): void {
-    const at = this.options.indexOf(minutes)
-    if (at < 0) {
-      this.options = this.options.concat([minutes]).sort((a: number, b: number) => a - b)
-      return
-    }
-    if (this.options.length <= 1) return
-    const next = this.options.filter((d: number) => d !== minutes)
-    this.options = next
-    if (this.defaultMin === minutes) this.defaultMin = this.nearest(next, minutes)
-  }
-
-  /**
-   * 设置单次上限:档位与默认时长由它推导,明细可以在「更多设置」里再调
-   * max: 选定的单次上限(分钟)
-   */
-  private setMaxDuration(max: number): void {
-    const plan: DurationPlan = optionsForMax(max, this.defaultMin)
-    this.options = plan.options
-    this.defaultMin = plan.defaultMin
-  }
-
-  private nearest(list: number[], value: number): number {
-    let best = list[0]
-    for (const d of list) {
-      if (Math.abs(d - value) < Math.abs(best - value)) best = d
-    }
-    return best
   }
 
   private async pickApps(): Promise<void> {
@@ -152,25 +84,8 @@ export struct RuleEditor {
     base.name = this.name
     base.targets = kept
     base.enabled = this.ruleEnabled
-    if (this.mode === 'time') {
-      base.mode = 'time'
-    } else if (this.mode === 'goal') {
-      base.mode = 'goal'
-    } else {
-      base.mode = 'ask'
-    }
-    base.durationOptionsMin = this.options.slice()
-    base.defaultDurationMin = this.options.indexOf(this.defaultMin) >= 0 ? this.defaultMin : this.options[0]
-    base.lockoutMin = this.lockoutMin
     base.checkInIntervalMin = this.intervalMin
     base.maxNotDoneCount = this.maxNotDone
-    if (this.strictness === 'none') {
-      base.strictness = 'none'
-    } else if (this.strictness === 'relaxed') {
-      base.strictness = 'relaxed'
-    } else {
-      base.strictness = 'friction'
-    }
     return base
   }
 
@@ -241,18 +156,11 @@ export struct RuleEditor {
         Scroll() {
           Column({ space: 16 }) {
             this.appsSection()
-            this.modeSection()
             this.primarySection()
             this.moreHeader()
             if (this.advancedOpen) {
               this.nameSection()
-              if (this.mode !== 'goal') {
-                this.durationSection()
-              }
-              if (this.mode !== 'time') {
-                this.goalSection()
-              }
-              this.strictSection()
+              this.goalSection()
               this.enabledSection()
             }
             if (this.errorCode.length > 0) {
@@ -346,46 +254,11 @@ export struct RuleEditor {
   }
 
   @Builder
-  modeSection() {
-    Column({ space: 8 }) {
-      this.sectionTitle($r('app.string.editor_mode'))
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-        ForEach(MODES, (m: string) => {
-          Chip({
-            label: modeRes(m),
-            selected: this.mode === m,
-            onTap: () => {
-              this.mode = m
-            },
-          })
-        }, (m: string) => `${m}_${this.mode === m}`)
-      }
-      Text(this.modeHint()).fontSize(13).fontColor(COLOR_MUTED)
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
   primarySection() {
     Column({ space: 8 }) {
-      if (this.mode === 'goal') {
-        this.sectionTitle($r('app.string.editor_interval_cap'))
-        this.intervalStepper()
-      } else {
-        this.sectionTitle($r('app.string.editor_max_duration'))
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          ForEach(maxDurationChoices(this.options), (d: number) => {
-            Chip({
-              label: durationRes(d),
-              selected: maxDurationOf(this.options) === d,
-              onTap: () => {
-                this.setMaxDuration(d)
-              },
-            })
-          }, (d: number) => `${d}_${maxDurationOf(this.options) === d}`)
-        }
-      }
+      this.sectionTitle($r('app.string.editor_interval_cap'))
+      this.intervalStepper()
+      Text($r('app.string.editor_interval_hint')).fontSize(13).fontColor(COLOR_MUTED)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -406,58 +279,6 @@ export struct RuleEditor {
     })
   }
 
-  private modeHint(): Resource {
-    if (this.mode === 'time') return $r('app.string.editor_mode_hint_time')
-    if (this.mode === 'goal') return $r('app.string.editor_mode_hint_goal')
-    return $r('app.string.editor_mode_hint_ask')
-  }
-
-  @Builder
-  durationSection() {
-    Column({ space: 12 }) {
-      this.sectionTitle($r('app.string.editor_durations'))
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-        ForEach(this.durationChoices(), (d: number) => {
-          Chip({
-            label: durationRes(d),
-            selected: this.options.indexOf(d) >= 0,
-            onTap: () => {
-              this.toggleDuration(d)
-            },
-          })
-        }, (d: number) => `${d}_${this.options.indexOf(d) >= 0}`)
-      }
-      this.sectionTitle($r('app.string.editor_default_sel'))
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-        ForEach(this.options, (d: number) => {
-          Chip({
-            label: durationRes(d),
-            selected: this.defaultMin === d,
-            onTap: () => {
-              this.defaultMin = d
-            },
-          })
-        }, (d: number) => `${d}_${this.defaultMin === d}`)
-      }
-      this.sectionTitle($r('app.string.editor_lock_after'))
-      NumberStepper({
-        value: this.lockoutMin,
-        min: 0,
-        max: 240,
-        step: 5,
-        unit: 'min',
-        onChange: (value: number) => {
-          this.lockoutMin = value
-        },
-      })
-      if (this.lockoutMin === 0) {
-        Text($r('app.string.editor_no_lock')).fontSize(13).fontColor(COLOR_MUTED)
-      }
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
   @Builder
   intervalStepper() {
     NumberStepper({
@@ -475,11 +296,6 @@ export struct RuleEditor {
   @Builder
   goalSection() {
     Column({ space: 12 }) {
-      // 计划目标的间隔上限已经在主区域,这里只有每次询问才需要
-      if (this.mode === 'ask') {
-        this.sectionTitle($r('app.string.editor_interval_cap'))
-        this.intervalStepper()
-      }
       this.sectionTitle($r('app.string.editor_escalate_after'))
       NumberStepper({
         value: this.maxNotDone,
@@ -491,27 +307,6 @@ export struct RuleEditor {
           this.maxNotDone = value
         },
       })
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  strictSection() {
-    Column({ space: 8 }) {
-      this.sectionTitle($r('app.string.editor_bypass'))
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-        ForEach(STRICTNESS, (s: string) => {
-          Chip({
-            label: strictRes(s),
-            selected: this.strictness === s,
-            onTap: () => {
-              this.strictness = s
-            },
-          })
-        }, (s: string) => `${s}_${this.strictness === s}`)
-      }
-      Text(strictHintRes(this.strictness)).fontSize(13).fontColor(COLOR_MUTED)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)

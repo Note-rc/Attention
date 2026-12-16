@@ -8,12 +8,10 @@ import { GuardRule, Session } from './Types'
 /**
  * count: 打开次数(会话数)
  * minutes: 总使用分钟数
- * expired: 超时被拦截的次数
  */
 export interface Totals {
   count: number
   minutes: number
-  expired: number
 }
 
 /**
@@ -46,13 +44,11 @@ export interface RuleTotals {
 export function totalsOf(sessions: Session[], now: number): Totals {
   let count = 0
   let ms = 0
-  let expired = 0
   for (const s of sessions) {
     count++
     ms += usedMs(s, now)
-    if (s.status === 'expired') expired++
   }
-  return { count: count, minutes: Math.round(ms / MINUTE_MS), expired: expired }
+  return { count: count, minutes: Math.round(ms / MINUTE_MS) }
 }
 
 /**

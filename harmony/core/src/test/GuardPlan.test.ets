@@ -14,18 +14,16 @@ import {
   planGuard,
   planOperations,
   step,
-  timeStrategyName,
 } from '../../Index'
 
-// 守护策略规划:空闲 / 锁定 / 时间会话 / 目标会话,以及与系统已有策略的差异
+// 守护策略规划:空闲 / 目标会话(进行中、等待回答),以及与系统已有策略的差异
 
 const CTX: FsmContext = { deviceId: 'dev-test', tzOffsetMin: 0 }
 const SESSION_ID = 'ab12-cd34-ef56'
 const MIN = 60000
 
-function makeRule(id: string, tokens: string[], mode: 'time' | 'goal' | 'ask' = 'ask'): GuardRule {
+function makeRule(id: string, tokens: string[]): GuardRule {
   const rule = createDefaultRule(id, 'dev-test', 0, '短视频')
-  rule.mode = mode
   rule.targets = tokens.map((tk) => ({ kind: 'harmony', value: tk, addedAt: 0 }))
   return rule
 }
@@ -34,10 +32,6 @@ function makeState(rules: GuardRule[], runtimes: RuleRuntime[]): AppState {
   const runtime: Record<string, RuleRuntime> = {}
   for (const rt of runtimes) runtime[rt.ruleId] = rt
   return { rules, runtime, sessions: [], settings: createDefaultSettings('dev-test', 0), deviceId: 'dev-test' }
-}
-
-function startTime(rule: GuardRule, at: number, durationMin: number): RuleRuntime {
-  return step({ ruleId: rule.id }, rule, { type: 'startTime', at, sessionId: SESSION_ID, durationMin }, CTX).runtime
 }
 
 function startGoal(rule: GuardRule, at: number, intervalMin: number): RuleRuntime {
@@ -56,15 +50,14 @@ function strategy(name: string, tokens: string[], minutes: number): StrategyPlan
 export default function guardPlanTest(): void {
   describe('策略命名与时刻格式', () => {
     it('策略名只含字母数字下划线,带 fg_ 前缀', 0, () => {
-      expect(timeStrategyName(SESSION_ID)).assertEqual('fg_t_ab12cd34ef56')
       expect(goalStrategyName(SESSION_ID)).assertEqual('fg_g_ab12cd34ef56')
-      expect(timeStrategyName('--')).assertEqual('fg_t_x')
+      expect(goalStrategyName('--')).assertEqual('fg_g_x')
     })
 
     it('策略名不超过 64 个字符', 0, () => {
       let long = ''
       for (let i = 0; i < 100; i++) long += 'a'
-      expect(timeStrategyName(long).length).assertEqual(64)
+      expect(goalStrategyName(long).length).assertEqual(64)
     })
 
     it('formatClock 按设备时区格式化 HH:mm', 0, () => {
@@ -112,55 +105,32 @@ export default function guardPlanTest(): void {
       expect(plan.truncated).assertTrue()
     })
 
-    it('时间会话只限制所选应用,截止时刻固定且不随重新打开而重置', 0, () => {
+    it('目标会话只限制到询问时刻之前放行,策略固定且不随重新打开而重置', 0, () => {
       const rule = makeRule('r1', ['tok-a'])
-      const rt = startTime(rule, 1000, 15)
+      const rt = startGoal(rule, 0, 15)
       const state = makeState([rule], [rt])
 
       const fresh = planGuard(state, 1000, 0)
       expect(fresh.blockedTokens.length).assertEqual(0)
       expect(fresh.strategies.length).assertEqual(1)
       const s0 = fresh.strategies[0]
-      expect(s0.name).assertEqual('fg_t_ab12cd34ef56')
-      expect(s0.kind).assertEqual('startEnd')
-      expect(s0.restriction).assertEqual('blocklist')
-      expect(s0.startTime).assertEqual('00:16')
-      expect(s0.endTime).assertEqual('23:59')
       expect(s0.tokens.join(',')).assertEqual('tok-a')
 
-      expect(planGuard(state, 1000 + 61000, 0).strategies[0].startTime).assertEqual(s0.startTime)
-      expect(planGuard(state, 1000 + 15 * MIN - 1, 0).strategies[0].startTime).assertEqual(s0.startTime)
+      expect(planGuard(state, 61000, 0).strategies[0].startTime).assertEqual(s0.startTime)
+      expect(planGuard(state, 15 * MIN - 1, 0).strategies[0].startTime).assertEqual(s0.startTime)
     })
 
-    it('跨午夜会话在截止前仍处于放行窗口,使用设备时区', 0, () => {
+    it('跨午夜的目标会话使用设备时区', 0, () => {
       const rule = makeRule('r1', ['tok-a'])
       const began = (15 * 60 + 50) * MIN
-      const state = makeState([rule], [startTime(rule, began, 15)])
-      const strategy = planGuard(state, began + MIN, 480).strategies[0]
-      expect(strategy.startTime).assertEqual('00:05')
-      expect(strategy.endTime).assertEqual('23:49')
-    })
-
-    it('时间会话墙钟已到期但尚未结算时回到直接限制', 0, () => {
-      const rule = makeRule('r1', ['tok-a'])
-      const state = makeState([rule], [startTime(rule, 0, 5)])
-      const plan = planGuard(state, 5 * MIN, 0)
-      expect(plan.blockedTokens.join(',')).assertEqual('tok-a')
-      expect(plan.strategies.length).assertEqual(0)
-    })
-
-    it('锁定期内直接限制', 0, () => {
-      const rule = makeRule('r1', ['tok-a'])
-      const started = startTime(rule, 0, 5)
-      const expired = step(started, rule, { type: 'usageDue', at: 3 * MIN }, CTX).runtime
-      expect(expired.lockedUntil !== undefined).assertTrue()
-      const plan = planGuard(makeState([rule], [expired]), 4 * MIN, 0)
-      expect(plan.blockedTokens.join(',')).assertEqual('tok-a')
-      expect(plan.strategies.length).assertEqual(0)
+      const state = makeState([rule], [startGoal(rule, began, 15)])
+      const planned = planGuard(state, began + MIN, 480).strategies[0]
+      expect(planned.startTime).assertEqual('00:05')
+      expect(planned.endTime).assertEqual('23:49')
     })
 
     it('目标会话建起止时间策略,在 nextCheckInAt 的时刻开始打断', 0, () => {
-      const rule = makeRule('r1', ['tok-a'], 'goal')
+      const rule = makeRule('r1', ['tok-a'])
       const state = makeState([rule], [startGoal(rule, 0, 10)])
 
       const utc = planGuard(state, 1000, 0)
@@ -179,7 +149,7 @@ export default function guardPlanTest(): void {
     })
 
     it('目标会话等待回答时直接限制并撤掉打断策略', 0, () => {
-      const rule = makeRule('r1', ['tok-a'], 'goal')
+      const rule = makeRule('r1', ['tok-a'])
       const started = startGoal(rule, 0, 10)
       const waiting = step(started, rule, { type: 'tick', at: 10 * MIN }, CTX).runtime
       const plan = planGuard(makeState([rule], [waiting]), 10 * MIN, 0)
@@ -190,7 +160,7 @@ export default function guardPlanTest(): void {
     it('一条规则进行中、另一条空闲时分别处理', 0, () => {
       const a = makeRule('r1', ['tok-a'])
       const b = makeRule('r2', ['tok-b'])
-      const plan = planGuard(makeState([a, b], [startTime(a, 0, 15)]), 1000, 0)
+      const plan = planGuard(makeState([a, b], [startGoal(a, 0, 15)]), 1000, 0)
       expect(plan.blockedTokens.join(',')).assertEqual('tok-b')
       expect(plan.strategies.length).assertEqual(1)
       expect(plan.strategies[0].tokens.join(',')).assertEqual('tok-a')
@@ -199,7 +169,7 @@ export default function guardPlanTest(): void {
 
   describe('diffStrategies', () => {
     it('新增的策略进入 add', 0, () => {
-      const a = strategy('fg_t_a', ['tok-a'], 15)
+      const a = strategy('fg_g_a', ['tok-a'], 15)
       const diff = diffStrategies([a], [])
       expect(diff.add.length).assertEqual(1)
       expect(diff.remove.length).assertEqual(0)
@@ -207,8 +177,8 @@ export default function guardPlanTest(): void {
     })
 
     it('定义相同(token 顺序无关)的策略保留', 0, () => {
-      const wanted = strategy('fg_t_a', ['tok-a', 'tok-b'], 15)
-      const existing = strategy('fg_t_a', ['tok-b', 'tok-a'], 15)
+      const wanted = strategy('fg_g_a', ['tok-a', 'tok-b'], 15)
+      const existing = strategy('fg_g_a', ['tok-b', 'tok-a'], 15)
       const diff = diffStrategies([wanted], [existing])
       expect(diff.keep.length).assertEqual(1)
       expect(diff.add.length).assertEqual(0)
@@ -216,17 +186,17 @@ export default function guardPlanTest(): void {
     })
 
     it('定义有变化的策略先删后建', 0, () => {
-      const diff = diffStrategies([strategy('fg_t_a', ['tok-a'], 10)], [strategy('fg_t_a', ['tok-a'], 15)])
-      expect(diff.remove.join(',')).assertEqual('fg_t_a')
+      const diff = diffStrategies([strategy('fg_g_a', ['tok-a'], 10)], [strategy('fg_g_a', ['tok-a'], 15)])
+      expect(diff.remove.join(',')).assertEqual('fg_g_a')
       expect(diff.add.length).assertEqual(1)
       expect(diff.keep.length).assertEqual(0)
     })
 
     it('带 fg_ 前缀但不再需要的策略被清理,其他前缀的不动', 0, () => {
-      const stale = strategy('fg_t_old', ['tok-a'], 5)
+      const stale = strategy('fg_g_old', ['tok-a'], 5)
       const foreign = strategy('other_x', ['tok-a'], 5)
       const diff = diffStrategies([], [stale, foreign])
-      expect(diff.remove.join(',')).assertEqual('fg_t_old')
+      expect(diff.remove.join(',')).assertEqual('fg_g_old')
       expect(diff.add.length).assertEqual(0)
     })
   })
@@ -251,31 +221,31 @@ export default function guardPlanTest(): void {
       const plan: GuardPlan = {
         blockedTokens: [],
         truncated: false,
-        strategies: [strategy('fg_t_a', ['tok-a'], 15)],
+        strategies: [strategy('fg_g_a', ['tok-a'], 15)],
       }
-      expect(describeOps(plan, [])).assertEqual('add:fg_t_a start:fg_t_a block[]')
+      expect(describeOps(plan, [])).assertEqual('add:fg_g_a start:fg_g_a block[]')
     })
 
     it('策略定义变化:先删旧的再添加启动,不重复删除', 0, () => {
       const plan: GuardPlan = {
         blockedTokens: [],
         truncated: false,
-        strategies: [strategy('fg_t_a', ['tok-a'], 10)],
+        strategies: [strategy('fg_g_a', ['tok-a'], 10)],
       }
-      expect(describeOps(plan, [strategy('fg_t_a', ['tok-a'], 15)])).assertEqual(
-        'remove:fg_t_a add:fg_t_a start:fg_t_a block[]',
+      expect(describeOps(plan, [strategy('fg_g_a', ['tok-a'], 15)])).assertEqual(
+        'remove:fg_g_a add:fg_g_a start:fg_g_a block[]',
       )
     })
 
     it('会话结束:先设置直接限制,最后才清理历史策略', 0, () => {
       const plan: GuardPlan = { blockedTokens: ['tok-a'], truncated: false, strategies: [] }
-      expect(describeOps(plan, [strategy('fg_t_a', ['tok-a'], 15)])).assertEqual('block[tok-a] remove:fg_t_a')
+      expect(describeOps(plan, [strategy('fg_g_a', ['tok-a'], 15)])).assertEqual('block[tok-a] remove:fg_g_a')
     })
 
     it('未变化的策略只确认启动', 0, () => {
-      const same = strategy('fg_t_a', ['tok-a'], 15)
+      const same = strategy('fg_g_a', ['tok-a'], 15)
       const plan: GuardPlan = { blockedTokens: [], truncated: false, strategies: [same] }
-      expect(describeOps(plan, [same])).assertEqual('start:fg_t_a block[]')
+      expect(describeOps(plan, [same])).assertEqual('start:fg_g_a block[]')
     })
   })
 }

@@ -12,13 +12,13 @@
 **English**
 
 ```
-Attention is scarce. Before sites that pull you in, set a time or write a goal—then reclaim focus when time’s up.
+Attention is scarce. Before sites that pull you in, write what you’re here to do—then get a gentle check-in to stay on track.
 ```
 
 **中文**
 
 ```
-注意力是稀缺资源。打开容易走神的网站前，先定时长或写下目标；时间到了收起页面，把注意力收回来。
+注意力是稀缺资源。打开容易走神的网站前，先写下这次要做什么；过一会儿轻轻问你一句“做完了吗”，帮你把注意力收回来。
 ```
 
 ## 详细说明
@@ -28,12 +28,12 @@ Attention is scarce. Before sites that pull you in, set a time or write a goal�
 ```
 Attention helps you spend attention on purpose.
 
-Before opening sites you choose (YouTube, social feeds, news, etc.), you pause for a moment: pick a duration, or write what you’re here to do. While you’re away, the timer pauses. When time’s up—or during a rest period—the page is set aside so you can return to what matters.
+Before opening sites you choose (YouTube, social feeds, news, etc.), you pause for a moment and write what you’re here to do. While you’re on the page, a small countdown shows when the next check-in is due; while you’re away, it pauses. When it’s time, a quick “Done yet?” keeps you honest—and if you keep answering “not yet”, it gently suggests stepping away. Nothing is ever locked.
 
 Features
-• Gate before selected sites: set a time or bring a goal
-• On-page overlay with remaining time and check-ins
-• Rest period after time’s up, with optional emergency unlock limits
+• Gate before selected sites: write a goal and pick a check-in interval
+• On-page overlay with a countdown to the next check-in
+• Periodic “Done yet?” prompts, with a gentle nudge to leave when you’re stuck
 • Per-site rules (host and optional path), bilingual UI (English / 中文)
 • Stats and local JSON export/import for backup
 
@@ -46,12 +46,12 @@ Rules, goals, and history stay on this device only. No account. No analytics bac
 ```
 「注意力」帮你把注意力花在有意的地方。
 
-打开你自己选中的网站（视频、社交、资讯等）之前，先停一下：选一个时长，或写下这次要做什么。离开页面时计时暂停；时间到了或在休息期，页面会收起，方便你回到手头的事。
+打开你自己选中的网站（视频、社交、资讯等）之前，先停一下，写下这次要做什么。停留期间页面角落有个小倒计时，提示下一次回头看；离开页面时计时暂停。到点会轻轻问一句“做完了吗”，连续回答“还没”时建议你先离开。不会锁定任何内容。
 
 功能
-• 打开前守门：定时长或带目标
-• 页面浮层：剩余时间与回头看
-• 到期后休息；可配置紧急解锁次数
+• 打开前守门：写下目标，选择回头看的间隔
+• 页面浮层：下一次回头看的倒计时
+• 定期询问“做完了吗”，卡住时建议先离开
 • 按网站（域名，可选路径）配置规则；中英界面
 • 本机统计；JSON 导出/导入备份
 
@@ -62,13 +62,13 @@ Rules, goals, and history stay on this device only. No account. No analytics bac
 ## 单一用途（Privacy → Single purpose）
 
 ```
-Help the user set an intention and time limit before opening self-selected distracting websites, then set those sites aside when time is up.
+Help the user set an intention before opening self-selected distracting websites, then check in periodically so attention stays on that intention.
 ```
 
 中文备忘：
 
 ```
-帮助用户在打开自选的分心网站前设定意图与时长，并在到期后暂时收起这些网站。
+帮助用户在打开自选的分心网站前先设定意图，并定期回头询问，让注意力留在这个意图上。
 ```
 
 ## 分类
@@ -80,8 +80,8 @@ Productivity
 | Permission | Justification |
 |------------|---------------|
 | `storage` | Save rules, session state, history, and settings on this device. |
-| `alarms` | Wake the extension for expiry, check-ins, and rest-period handling. |
-| `declarativeNetRequestWithHostAccess` | Redirect navigations on user-authorized sites to the gate or blocked page. |
+| `alarms` | Wake the extension for check-ins and leave-grace handling. |
+| `declarativeNetRequestWithHostAccess` | Redirect navigations on user-authorized sites to the gate page. |
 | `notifications` | Optional reminders when a goal check-in is due and the user is not on the site. |
 | `scripting` | Inject the session overlay on authorized tabs. |
 | `activeTab` | Let the popup act on the current tab when the user clicks the extension. |

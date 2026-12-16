@@ -1,8 +1,6 @@
 import { AppController } from '../app/AppController'
-import { BlockedView } from './views/BlockedView'
 import { CheckInView } from './views/CheckInView'
 import {
-  PAGE_BLOCKED,
   PAGE_CHECKIN,
   PAGE_GATE,
   PAGE_RULE,
@@ -17,7 +15,7 @@ import { StatsTab } from './views/StatsTab'
 
 /**
  * 主界面:Navigation 承载 规则 / 统计 / 设置 三个标签页,
- * 规则编辑、守门、冷静期拦截与目标询问作为导航页压在上面。
+ * 规则编辑、守门与目标询问作为导航页压在上面。
  * 前台每秒结算到期的规则并通知各页刷新;系统拦截页 / 通知拉起时按 AppController 给出的路由自动打开对应页面。
  */
 @Entry
@@ -91,8 +89,6 @@ struct Index {
       RuleEditor({ ruleId: (param as PageParam).ruleId, pathStack: this.pathStack })
     } else if (name === PAGE_GATE) {
       GateView({ ruleId: (param as PageParam).ruleId, fromSystem: (param as PageParam).fromSystem, pathStack: this.pathStack })
-    } else if (name === PAGE_BLOCKED) {
-      BlockedView({ ruleId: (param as PageParam).ruleId, fromSystem: (param as PageParam).fromSystem, pathStack: this.pathStack })
     } else if (name === PAGE_CHECKIN) {
       CheckInView({ ruleId: (param as PageParam).ruleId, fromSystem: (param as PageParam).fromSystem, pathStack: this.pathStack })
     }

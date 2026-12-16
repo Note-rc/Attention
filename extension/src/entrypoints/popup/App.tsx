@@ -4,7 +4,7 @@ import type { GuardRule, Session } from '@/core/types'
 import { findTargetOwner, isActiveRule, normalizeWebInput } from '@/core/webTarget'
 import { send } from '@/engine/messages'
 import { t } from '@/i18n'
-import { formatClock, formatCountdown, formatMinutes } from '@/ui/format'
+import { formatClock, formatMinutes } from '@/ui/format'
 import { useAppState, useNow } from '@/ui/hooks'
 import Logo from '@/ui/Logo'
 import { buildOptionsHash } from '@/ui/optionsHash'
@@ -16,13 +16,12 @@ const NEW_RULE = ''
 
 /**
  * rule: 所属规则
- * kind: 展示类型(进行中的会话 / 锁定中)
- * session: 进行中的会话,仅 session 类型有
- * until: 锁定截止时间戳,仅 locked 类型有
+ * session: 进行中的会话
  */
-type Item =
-  | { rule: GuardRule; kind: 'session'; session: Session }
-  | { rule: GuardRule; kind: 'locked'; until: number }
+interface Item {
+  rule: GuardRule
+  session: Session
+}
 
 /** 当前标签页的网站;无法读取或不是网页时为空 */
 function useCurrentHost(): string | null {
@@ -54,15 +53,13 @@ export default function App() {
   const items = rules.flatMap((rule): Item[] => {
     const rt = state.runtime[rule.id]
     const s = rt?.session
-    if (s && s.status === 'active') return [{ rule, kind: 'session', session: s }]
-    if (rt?.lockedUntil !== undefined && rt.lockedUntil > now) return [{ rule, kind: 'locked', until: rt.lockedUntil }]
-    return []
+    return s && s.status === 'active' ? [{ rule, session: s }] : []
   })
 
   const owner = host ? findTargetOwner(state.rules, { kind: 'web', value: host }) : null
 
   // 今天已经投入了多少:已结束的会话加上各规则进行中的,按本地日统计
-  const activeSessions = items.flatMap((it) => (it.kind === 'session' ? [it.session] : []))
+  const activeSessions = items.map((it) => it.session)
   const todayTotals = totalsOf(
     withinDays([...state.sessions, ...activeSessions], now, -new Date().getTimezoneOffset(), 1),
     now,
@@ -104,70 +101,39 @@ export default function App() {
 
       {items.map((it) => (
         <div className="item" key={it.rule.id}>
-          <div className="row-between">
-            <b>{it.rule.name}</b>
-            {it.kind === 'locked' && <span className="badge badge-warn">{t('popup.locked')}</span>}
-            {it.kind === 'session' && it.session.mode === 'time' && <span className="badge badge-primary">{t('mode.time')}</span>}
-            {it.kind === 'session' && it.session.mode === 'goal' && <span className="badge badge-primary">{t('mode.goal')}</span>}
-          </div>
+          <b>{it.rule.name}</b>
 
-          {it.kind === 'session' && (it.session.targetLabel ?? it.session.targetValue) && (
+          {(it.session.targetLabel ?? it.session.targetValue) && (
             <span className="small muted">{it.session.targetLabel ?? it.session.targetValue}</span>
           )}
 
-          {it.kind === 'locked' && (
-            <>
-              <div className="time">{formatCountdown(it.until - now)}</div>
-              <span className="small muted">{t('blocked.unlockAt', { time: formatClock(it.until) })}</span>
-            </>
-          )}
-
-          {it.kind === 'session' && it.session.mode === 'time' && it.session.deadlineAt !== undefined && (
-            <>
-              <div className="time">{formatCountdown(it.session.deadlineAt - (it.session.leftAt ?? now))}</div>
-              <span className="small muted">
-                {it.session.emergency
-                  ? t('popup.emergency')
-                  : it.session.leftAt !== undefined
-                    ? t('popup.paused')
-                    : t('popup.endsAt', { time: formatClock(it.session.deadlineAt) })}
-              </span>
-            </>
-          )}
-
-          {it.kind === 'session' && it.session.mode === 'goal' && (
-            <>
-              <div className="goal-text">{it.session.goalText}</div>
-              <span className="small muted">
-                {it.session.awaitingAnswerSince !== undefined
-                  ? t('popup.awaiting')
-                  : it.session.leftAt !== undefined
-                    ? t('popup.paused')
-                    : it.session.nextCheckInAt !== undefined
-                      ? t('popup.nextCheck', {
-                          time: formatClock(it.session.nextCheckInAt),
-                          every: formatMinutes(it.session.checkInIntervalMin ?? 0),
-                        })
-                      : ''}
-              </span>
-              <div className="row">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={() => send({ type: 'session:finish', ruleId: it.rule.id, answer: 'done' })}
-                >
-                  {t('common.done')}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => send({ type: 'session:finish', ruleId: it.rule.id, answer: 'giveUp' })}
-                >
-                  {t('common.giveUp')}
-                </button>
-              </div>
-            </>
-          )}
+          <div className="goal-text">{it.session.goalText}</div>
+          <span className="small muted">
+            {it.session.awaitingAnswerSince !== undefined
+              ? t('popup.awaiting')
+              : it.session.leftAt !== undefined
+                ? t('popup.paused')
+                : t('popup.nextCheck', {
+                    time: formatClock(it.session.nextCheckInAt),
+                    every: formatMinutes(it.session.checkInIntervalMin),
+                  })}
+          </span>
+          <div className="row">
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              onClick={() => send({ type: 'session:finish', ruleId: it.rule.id, answer: 'done' })}
+            >
+              {t('common.done')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => send({ type: 'session:finish', ruleId: it.rule.id, answer: 'giveUp' })}
+            >
+              {t('common.giveUp')}
+            </button>
+          </div>
         </div>
       ))}
 

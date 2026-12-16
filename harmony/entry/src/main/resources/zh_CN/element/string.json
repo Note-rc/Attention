@@ -21,14 +21,6 @@
       "value": "授权屏幕使用时间守护"
     },
     {
-      "name": "notify_time_up_title",
-      "value": "时间到了"
-    },
-    {
-      "name": "notify_time_up_text",
-      "value": "所选应用已被限制,点开查看冷静期"
-    },
-    {
       "name": "notify_checkin_title",
       "value": "确认一下进度"
     },
@@ -101,46 +93,6 @@
       "value": "主动结束"
     },
     {
-      "name": "status_expired",
-      "value": "时间到"
-    },
-    {
-      "name": "mode_time",
-      "value": "限时"
-    },
-    {
-      "name": "mode_goal",
-      "value": "带目标"
-    },
-    {
-      "name": "mode_ask",
-      "value": "每次选择"
-    },
-    {
-      "name": "strict_none",
-      "value": "严格"
-    },
-    {
-      "name": "strict_friction",
-      "value": "先停一下"
-    },
-    {
-      "name": "strict_relaxed",
-      "value": "宽松"
-    },
-    {
-      "name": "strict_hint_none",
-      "value": "冷静期内不能提前使用"
-    },
-    {
-      "name": "strict_hint_friction",
-      "value": "每天一次,等几秒并二次确认"
-    },
-    {
-      "name": "strict_hint_relaxed",
-      "value": "每天三次,点一下即可"
-    },
-    {
       "name": "rules_auth_banner",
       "value": "需要先授权屏幕使用时间守护,系统才能限制所选应用。"
     },
@@ -163,10 +115,6 @@
     {
       "name": "rules_badge_live",
       "value": "进行中"
-    },
-    {
-      "name": "rules_badge_locked",
-      "value": "冷静期"
     },
     {
       "name": "rules_badge_disabled",
@@ -193,18 +141,6 @@
       "value": "等待开始 · 先选择要限制的应用"
     },
     {
-      "name": "rules_status_usage",
-      "value": "用量计时中 · 只累计所选应用的前台使用"
-    },
-    {
-      "name": "rules_status_wall",
-      "value": "计时中"
-    },
-    {
-      "name": "rules_status_blocked",
-      "value": "时间已到 · 所选应用已被限制"
-    },
-    {
       "name": "rules_status_goal",
       "value": "目标会话进行中"
     },
@@ -215,22 +151,6 @@
     {
       "name": "rules_status_disabled",
       "value": "已停用 · 应用限制已解除"
-    },
-    {
-      "name": "rules_usage_quota",
-      "value": "额度 %d 分钟"
-    },
-    {
-      "name": "rules_usage_hint",
-      "value": "离开应用即暂停,额度用尽后所选应用被限制;系统不提供剩余用量。"
-    },
-    {
-      "name": "rules_remaining",
-      "value": "剩余时间"
-    },
-    {
-      "name": "rules_cooldown_left",
-      "value": "冷静期剩余"
     },
     {
       "name": "rules_next_check",
@@ -293,24 +213,8 @@
       "value": "选择应用需要先授权系统守护。"
     },
     {
-      "name": "editor_mode",
-      "value": "停一下的方式"
-    },
-    {
-      "name": "editor_mode_hint_time",
-      "value": "打开时选一个时长,时间到就关闭。"
-    },
-    {
-      "name": "editor_mode_hint_goal",
+      "name": "editor_interval_hint",
       "value": "写下这次要做什么,之后会不时问你完成了没有。"
-    },
-    {
-      "name": "editor_mode_hint_ask",
-      "value": "每次打开时再选:设定时间,或带着目标。"
-    },
-    {
-      "name": "editor_max_duration",
-      "value": "每次最长"
     },
     {
       "name": "editor_more",
@@ -321,32 +225,12 @@
       "value": "规则 %d"
     },
     {
-      "name": "editor_durations",
-      "value": "时长档位(最大档位是单次上限)"
-    },
-    {
-      "name": "editor_default_sel",
-      "value": "默认选中"
-    },
-    {
-      "name": "editor_lock_after",
-      "value": "时间到后的冷静期"
-    },
-    {
-      "name": "editor_no_lock",
-      "value": "不冷静,只拦截一次"
-    },
-    {
       "name": "editor_interval_cap",
       "value": "回看间隔上限(开始时只能选不超过它的档位)"
     },
     {
       "name": "editor_escalate_after",
       "value": "连续选“还没”多少次后建议放下"
-    },
-    {
-      "name": "editor_bypass",
-      "value": "冷静期的严格程度"
     },
     {
       "name": "editor_enabled",
@@ -363,14 +247,6 @@
     {
       "name": "err_name_too_long",
       "value": "规则名称最多 30 个字符"
-    },
-    {
-      "name": "err_duration_options_invalid",
-      "value": "至少选择一个时长档位(1 到 1440 分钟)"
-    },
-    {
-      "name": "err_lockout_invalid",
-      "value": "冷静期需在 0 到 1440 分钟之间"
     },
     {
       "name": "err_interval_invalid",
@@ -393,20 +269,8 @@
       "value": "这个应用已在规则“%s”中"
     },
     {
-      "name": "err_locked",
-      "value": "现在是冷静期,暂时不能开始"
-    },
-    {
       "name": "err_session_active",
       "value": "已经有一个会话在进行"
-    },
-    {
-      "name": "err_mode_not_allowed",
-      "value": "这条规则不支持这种方式"
-    },
-    {
-      "name": "err_invalid_duration",
-      "value": "这个时长不在可选档位里"
     },
     {
       "name": "err_goal_too_short",
@@ -423,18 +287,6 @@
     {
       "name": "err_no_goal_session",
       "value": "现在没有进行中的目标"
-    },
-    {
-      "name": "err_emergency_not_allowed",
-      "value": "这条规则不允许额外时间"
-    },
-    {
-      "name": "err_not_locked",
-      "value": "现在不在冷静期"
-    },
-    {
-      "name": "err_emergency_limit",
-      "value": "今天的额外时间用完了"
     },
     {
       "name": "err_no_rule",
@@ -457,30 +309,6 @@
       "value": "今天已打开 %d 次 · 共 %d 分钟"
     },
     {
-      "name": "gate_mode_time",
-      "value": "设定时间"
-    },
-    {
-      "name": "gate_mode_goal",
-      "value": "带着目标"
-    },
-    {
-      "name": "gate_how_long",
-      "value": "愿意花多久?"
-    },
-    {
-      "name": "gate_time_note",
-      "value": "时间到就关闭,不可延长。"
-    },
-    {
-      "name": "gate_usage_note",
-      "value": "按所选应用的前台使用量计时,离开即暂停。"
-    },
-    {
-      "name": "gate_start_timed",
-      "value": "开始,用 %d 分钟"
-    },
-    {
       "name": "gate_goal_label",
       "value": "这次来做什么?"
     },
@@ -498,62 +326,6 @@
     },
     {
       "name": "gate_leave",
-      "value": "先不打开"
-    },
-    {
-      "name": "blocked_title_locked",
-      "value": "先缓一缓,让注意力恢复"
-    },
-    {
-      "name": "blocked_title_expired",
-      "value": "设定的时间到了"
-    },
-    {
-      "name": "blocked_unlock_at",
-      "value": "%s 之后可以回来"
-    },
-    {
-      "name": "blocked_lock_ended",
-      "value": "冷静期结束了。想继续的话,先想想这次要把注意力花在哪里。"
-    },
-    {
-      "name": "blocked_last",
-      "value": "上一次:%s · %s"
-    },
-    {
-      "name": "blocked_last_goal",
-      "value": "目标“%s”"
-    },
-    {
-      "name": "blocked_reset",
-      "value": "重新选择"
-    },
-    {
-      "name": "blocked_emergency",
-      "value": "我确实需要:再给 5 分钟"
-    },
-    {
-      "name": "blocked_emergency_left",
-      "value": "今天还剩 %d 次"
-    },
-    {
-      "name": "blocked_friction_hint",
-      "value": "现在真的值得花注意力吗?深呼吸,%d 秒后再决定。"
-    },
-    {
-      "name": "blocked_confirm_wait",
-      "value": "确认再给 5 分钟(%d)"
-    },
-    {
-      "name": "blocked_confirm",
-      "value": "确认再给 5 分钟"
-    },
-    {
-      "name": "blocked_no_bypass",
-      "value": "这条规则很严格:冷静期内不能提前使用。"
-    },
-    {
-      "name": "blocked_leave",
       "value": "先不打开"
     },
     {
@@ -617,10 +389,6 @@
       "value": "花费时间"
     },
     {
-      "name": "stats_expired",
-      "value": "触达上限"
-    },
-    {
       "name": "stats_daily",
       "value": "每日花费时间"
     },
@@ -658,7 +426,7 @@
     },
     {
       "name": "settings_notify_body",
-      "value": "时间到了、该回看目标时,用系统通知提醒你。"
+      "value": "该回看目标时,用系统通知提醒你。"
     },
     {
       "name": "settings_notify_denied",
@@ -682,7 +450,7 @@
     },
     {
       "name": "settings_limits_body",
-      "value": "· 这是帮你收回注意力的小工具,不是家长控制:撤销授权、卸载应用都会关闭它,决定权始终在你。\n· 限制由系统执行,精度为分钟;按使用量计时的剩余额度系统不提供,所以只显示额度。\n· 应用在后台时,时间到了由系统限制,扩展进程会记下事件并尽力发通知,回到本应用后才结算。"
+      "value": "· 这是帮你收回注意力的小工具,不是家长控制:撤销授权、卸载应用都会关闭它,决定权始终在你。\n· 没有使用时长上限,只会每隔一段时间问你一句目标完成了没有。\n· 限制由系统执行,精度为分钟。应用在后台时,到了回看时间由系统打断,扩展进程会记下事件并尽力发通知,回到本应用后才结算。"
     },
     {
       "name": "settings_dev_title",
@@ -691,14 +459,6 @@
     {
       "name": "settings_dev_hint",
       "value": "仅用于真机验证,不会改动规则设置。"
-    },
-    {
-      "name": "settings_dev_trial",
-      "value": "1 分钟用量试用:%s"
-    },
-    {
-      "name": "settings_dev_started",
-      "value": "已开始 1 分钟用量试用"
     },
     {
       "name": "settings_dev_lab",

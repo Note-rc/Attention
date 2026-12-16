@@ -48,7 +48,7 @@ describe('pageUrl', () => {
 })
 
 describe('dnr', () => {
-  const pages = { gate: 'chrome-extension://x/gate.html', blocked: 'chrome-extension://x/blocked.html' }
+  const pages = { gate: 'chrome-extension://x/gate.html' }
   const rule = (over: Partial<GuardRule>): GuardRule => ({ ...createDefaultRule('r1', 'd', 0), ...over })
 
   it('无路径限制时匹配全部 http(s) 地址,路径前缀按路径段匹配', () => {
@@ -67,29 +67,22 @@ describe('dnr', () => {
     expect(re.test('https://x.com/aXb/c')).toBe(false)
   })
 
-  it('三种状态:守门 / 放行 / 锁定', () => {
+  it('两种状态:守门 / 放行', () => {
     const r = rule({ targets: [{ kind: 'web', value: 'youtube.com', addedAt: 0 }] })
-    const redirectOf = (rt: Record<string, RuleRuntime>, now = 1000) => {
-      const [spec] = buildDnrRules([r], rt, now, pages)
+    const redirectOf = (rt: Record<string, RuleRuntime>) => {
+      const [spec] = buildDnrRules([r], rt, pages)
       return spec
     }
     expect(redirectOf({}).action).toMatchObject({ redirect: { regexSubstitution: expect.stringContaining('gate.html') } })
-    expect(redirectOf({ r1: { ruleId: 'r1', lockedUntil: 5000 } }).action).toMatchObject({
-      redirect: { regexSubstitution: expect.stringContaining('blocked.html') },
-    })
-    // 锁定已过期按未锁定处理
-    expect(redirectOf({ r1: { ruleId: 'r1', lockedUntil: 500 } }).action).toMatchObject({
-      redirect: { regexSubstitution: expect.stringContaining('gate.html') },
-    })
-    const session = { id: 's', ruleId: 'r1', mode: 'time', startedAt: 0, checkIns: [], status: 'active' } as unknown as RuleRuntime['session']
+    const session = { id: 's', ruleId: 'r1', startedAt: 0, checkIns: [], status: 'active' } as unknown as RuleRuntime['session']
     expect(redirectOf({ r1: { ruleId: 'r1', session } }).action).toEqual({ type: 'allow' })
   })
 
   it('子路径规则的放行优先级高于整站规则的重定向', () => {
     const whole = rule({ id: 'a', targets: [{ kind: 'web', value: 'youtube.com', addedAt: 0 }] })
     const shorts = rule({ id: 'b', targets: [{ kind: 'web', value: 'youtube.com', pathPrefix: '/shorts', addedAt: 0 }] })
-    const session = { id: 's', ruleId: 'b', mode: 'time', startedAt: 0, checkIns: [], status: 'active' } as unknown as RuleRuntime['session']
-    const specs = buildDnrRules([whole, shorts], { b: { ruleId: 'b', session } }, 1000, pages)
+    const session = { id: 's', ruleId: 'b', startedAt: 0, checkIns: [], status: 'active' } as unknown as RuleRuntime['session']
+    const specs = buildDnrRules([whole, shorts], { b: { ruleId: 'b', session } }, pages)
     const allow = specs.find((s) => s.action.type === 'allow')
     const redirect = specs.find((s) => s.action.type === 'redirect')
     expect(allow && redirect && allow.priority > redirect.priority).toBe(true)
@@ -108,7 +101,7 @@ describe('dnr', () => {
         ],
       }),
     ]
-    const specs = buildDnrRules(rules, {}, 0, pages)
+    const specs = buildDnrRules(rules, {}, pages)
     expect(specs.map((s) => s.id)).toEqual([1, 2])
     expect(specs.map((s) => s.condition.requestDomains[0])).toEqual(['c.com', 'd.com'])
   })

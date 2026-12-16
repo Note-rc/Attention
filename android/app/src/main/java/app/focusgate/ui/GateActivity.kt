@@ -35,9 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import app.focusgate.Graph
 import app.focusgate.R
-import app.focusgate.Str
-import app.focusgate.core.RuleMode
-import app.focusgate.core.SessionStatus
 import app.focusgate.engine.CmdResult
 import app.focusgate.engine.GateInfo
 import app.focusgate.engine.GateOpenResult
@@ -46,11 +43,11 @@ import kotlinx.coroutines.launch
 /** 界面状态:加载中,或需要用户做选择 */
 private sealed interface GateUi {
     data object Loading : GateUi
-    data class Ready(val info: GateInfo, val ended: SessionStatus?) : GateUi
+    data class Ready(val info: GateInfo, val ended: Boolean) : GateUi
 }
 
 /**
- * 守门页:受控应用打开时盖在它上方,让用户选择时间控制或写下计划目标。
+ * 守门页:受控应用打开时盖在它上方,让用户写下这次想做什么、多久回头看一次。
  * 开始后关闭自己,下面的目标应用自然回到前台;返回键和“返回桌面”按钮都回桌面,
  * 绝不能让用户不经选择就看到目标应用。
  */
@@ -68,7 +65,6 @@ class GateActivity : ComponentActivity() {
             FocusTheme {
                 GateScreen(
                     ui = ui,
-                    onStartTime = { minutes -> start { Graph.engine.startTime(ruleId, minutes, packageName0.ifEmpty { null }) } },
                     onStartGoal = { goal, interval -> start { Graph.engine.startGoal(ruleId, goal, interval, packageName0.ifEmpty { null }) } },
                     onLeave = ::leave,
                 )
@@ -90,30 +86,20 @@ class GateActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (visibleRuleId == ruleId) visibleRuleId = null
-        // 用户切走时不留着守门页,下次打开目标应用时重新判断。
-        // 已经在关闭(比如把位置让给同一任务里的拦截页)就不要连任务一起删掉
+        // 用户切走时不留着守门页,下次打开目标应用时重新判断。已经在关闭就不要重复处理
         if (!isFinishing && !isChangingConfigurations) finishAndRemoveTask()
     }
 
     private fun handleIntent(intent: Intent) {
         ruleId = intent.getStringExtra(EXTRA_RULE_ID).orEmpty()
         packageName0 = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
-        val ended = intent.getStringExtra(EXTRA_ENDED)?.let { runCatching { SessionStatus.valueOf(it) }.getOrNull() }
+        val ended = intent.getBooleanExtra(EXTRA_ENDED, false)
         visibleRuleId = ruleId
         error = null
         ui = GateUi.Loading
         lifecycleScope.launch {
             when (val r = Graph.engine.gateOpen(ruleId, packageName0)) {
                 is GateOpenResult.Gate -> ui = GateUi.Ready(r.info, ended)
-                is GateOpenResult.Block -> {
-                    startActivity(
-                        Intent(this@GateActivity, BlockedActivity::class.java)
-                            .putExtra(BlockedActivity.EXTRA_RULE_ID, ruleId)
-                            .putExtra(BlockedActivity.EXTRA_PACKAGE, packageName0),
-                    )
-                    // 拦截页和守门页同属一个任务,只关自己,不能把任务连带删掉
-                    finish()
-                }
                 GateOpenResult.Allow, GateOpenResult.None -> finishAndRemoveTask()
             }
         }
@@ -141,7 +127,6 @@ class GateActivity : ComponentActivity() {
     @Composable
     private fun GateScreen(
         ui: GateUi,
-        onStartTime: (Int) -> Unit,
         onStartGoal: (String, Int) -> Unit,
         onLeave: () -> Unit,
     ) {
@@ -153,16 +138,14 @@ class GateActivity : ComponentActivity() {
                 GateUi.Loading -> Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                 }
-                is GateUi.Ready -> key(ruleId) { ReadyCard(ui, onStartTime, onStartGoal, onLeave) }
+                is GateUi.Ready -> key(ruleId) { ReadyCard(ui, onStartGoal, onLeave) }
             }
         }
     }
 
     @Composable
-    private fun ReadyCard(ready: GateUi.Ready, onStartTime: (Int) -> Unit, onStartGoal: (String, Int) -> Unit, onLeave: () -> Unit) {
+    private fun ReadyCard(ready: GateUi.Ready, onStartGoal: (String, Int) -> Unit, onLeave: () -> Unit) {
         val info = ready.info
-        var tab by remember { mutableStateOf(if (info.mode == RuleMode.GOAL) 1 else 0) }
-        var duration by remember { mutableStateOf(info.defaultDurationMin) }
         var interval by remember { mutableStateOf(info.defaultCheckInMin.coerceAtMost(info.checkInOptionsMin.last())) }
         var goal by remember { mutableStateOf("") }
         val goalLength = goal.trim().let { it.codePointCount(0, it.length) }
@@ -178,34 +161,22 @@ class GateActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (ready.ended == SessionStatus.ENDED) Banner(stringResource(R.string.gate_ended))
+            if (ready.ended) Banner(stringResource(R.string.gate_ended))
 
-            if (info.mode == RuleMode.ASK) {
-                SegmentedControl(listOf(0, 1), tab, { Str.get(if (it == 0) R.string.mode_time else R.string.mode_goal) }, { tab = it })
+            OutlinedTextField(
+                value = goal,
+                onValueChange = { goal = it },
+                label = { Text(stringResource(R.string.gate_goal_label)) },
+                supportingText = { Text(stringResource(R.string.gate_goal_hint, info.goalMinLength, goalLength)) },
+                modifier = Modifier.fillMaxWidth(),
+                minLines = 2,
+                shape = RoundedCornerShape(16.dp),
+                colors = focusFieldColors(),
+            )
+            LabeledRow(stringResource(R.string.gate_interval_q)) {
+                ChipChoice(info.checkInOptionsMin, interval, { formatMinutes(it) }, { interval = it })
             }
-
-            if (tab == 0) {
-                LabeledRow(stringResource(R.string.gate_how_long)) {
-                    ChipChoice(info.durationOptionsMin, duration, { formatMinutes(it) }, { duration = it })
-                }
-                Text(stringResource(R.string.gate_time_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                PrimaryButton(stringResource(R.string.gate_start_timed, formatMinutes(duration)), { onStartTime(duration) })
-            } else {
-                OutlinedTextField(
-                    value = goal,
-                    onValueChange = { goal = it },
-                    label = { Text(stringResource(R.string.gate_goal_label)) },
-                    supportingText = { Text(stringResource(R.string.gate_goal_hint, info.goalMinLength, goalLength)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 2,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = focusFieldColors(),
-                )
-                LabeledRow(stringResource(R.string.gate_interval_q)) {
-                    ChipChoice(info.checkInOptionsMin, interval, { formatMinutes(it) }, { interval = it })
-                }
-                PrimaryButton(stringResource(R.string.gate_start), { onStartGoal(goal, interval) }, enabled = goalLength >= info.goalMinLength)
-            }
+            PrimaryButton(stringResource(R.string.gate_start), { onStartGoal(goal, interval) }, enabled = goalLength >= info.goalMinLength)
 
             error?.let { Banner(it, Tone.DANGER) }
             TextButton(

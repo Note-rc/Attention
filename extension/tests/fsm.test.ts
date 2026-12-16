@@ -35,7 +35,7 @@ describe('nextWakeAt - 测试向量', () => {
 
 describe('状态机性质', () => {
   it('不修改传入的运行态和规则', () => {
-    const rule = buildRule(vector.baseRule, { mode: 'goal' })
+    const rule = buildRule(vector.baseRule, {})
     const runtime: RuleRuntime = { ruleId: rule.id }
     const started = step(
       runtime,
@@ -53,30 +53,32 @@ describe('状态机性质', () => {
 
   it('同样的输入得到同样的输出(确定性)', () => {
     const rule = buildRule(vector.baseRule, {})
-    const event = { type: 'startTime', at: 1000, sessionId: 's1', durationMin: 15 } as const
+    const event = { type: 'startGoal', at: 1000, sessionId: 's1', goalText: '写完周报初稿', intervalMin: 15 } as const
     const a = step({ ruleId: rule.id }, rule, event, vector.ctx)
     const b = step({ ruleId: rule.id }, rule, event, vector.ctx)
     expect(a).toEqual(b)
   })
 
   it('phaseOf 反映运行态', () => {
-    const rule = buildRule(vector.baseRule, { mode: 'goal' })
+    const rule = buildRule(vector.baseRule, {})
     let rt: RuleRuntime = { ruleId: rule.id }
-    expect(phaseOf(rt, 0)).toBe('idle')
+    expect(phaseOf(rt)).toBe('idle')
     rt = step(rt, rule, { type: 'startGoal', at: 0, sessionId: 's1', goalText: '写完周报初稿', intervalMin: 10 }, vector.ctx).runtime
-    expect(phaseOf(rt, 1000)).toBe('goalSession')
+    expect(phaseOf(rt)).toBe('goalSession')
     rt = step(rt, rule, { type: 'tick', at: 600000 }, vector.ctx).runtime
-    expect(phaseOf(rt, 600000)).toBe('checkIn')
-    expect(phaseOf({ ruleId: 'r1', lockedUntil: 5000 }, 1000)).toBe('blocked')
-    expect(phaseOf({ ruleId: 'r1', lockedUntil: 5000 }, 5000)).toBe('idle')
+    expect(phaseOf(rt)).toBe('checkIn')
   })
 })
 
 describe('会话记录触发的网站', () => {
-  const rule = buildRule(vector.baseRule, { mode: 'ask' })
+  const rule = buildRule(vector.baseRule, {})
   const start = (extra: object) =>
-    step({ ruleId: rule.id }, rule, { type: 'startTime', at: 1000, sessionId: 's1', durationMin: 15, ...extra } as never, vector.ctx).runtime
-      .session
+    step(
+      { ruleId: rule.id },
+      rule,
+      { type: 'startGoal', at: 1000, sessionId: 's1', goalText: '写完周报初稿', intervalMin: 15, ...extra } as never,
+      vector.ctx,
+    ).runtime.session
 
   it('事件带了网站就写进会话', () => {
     expect(start({ targetValue: 'bilibili.com', targetLabel: 'bilibili.com' })).toMatchObject({
@@ -91,16 +93,5 @@ describe('会话记录触发的网站', () => {
     expect('targetLabel' in (none ?? {})).toBe(false)
     const blank = start({ targetValue: '', targetLabel: '' })
     expect('targetValue' in (blank ?? {})).toBe(false)
-  })
-
-  it('目标会话同样记录', () => {
-    const goalRule = buildRule(vector.baseRule, { mode: 'goal' })
-    const session = step(
-      { ruleId: goalRule.id },
-      goalRule,
-      { type: 'startGoal', at: 0, sessionId: 's1', goalText: '写完周报初稿', intervalMin: 10, targetValue: 'zhihu.com' },
-      vector.ctx,
-    ).runtime.session
-    expect(session).toMatchObject({ targetValue: 'zhihu.com' })
   })
 })

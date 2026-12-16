@@ -29,8 +29,10 @@ function sampleSession(): Session {
   return {
     id: 's1',
     ruleId: 'r1',
-    mode: 'time',
     startedAt: 0,
+    goalText: '写完周报初稿',
+    checkInIntervalMin: 10,
+    nextCheckInAt: 600000,
     checkIns: [],
     status: 'ended',
     deviceId: 'dev-a',
@@ -67,14 +69,12 @@ export default function validateTest(): void {
 
     it('数值越界被拒绝', 0, () => {
       const cases: Array<(r: GuardRule) => void> = [
-        (r: GuardRule) => { r.lockoutMin = -1 },
-        (r: GuardRule) => { r.lockoutMin = 1441 },
-        (r: GuardRule) => { r.defaultDurationMin = 0 },
+        (r: GuardRule) => { r.checkInIntervalMin = 0 },
         (r: GuardRule) => { r.checkInIntervalMin = 121 },
+        (r: GuardRule) => { r.checkInIntervalMin = 1.5 },
         (r: GuardRule) => { r.graceLeaveSec = 3601 },
         (r: GuardRule) => { r.maxNotDoneCount = 0 },
-        (r: GuardRule) => { r.durationOptionsMin = [] },
-        (r: GuardRule) => { r.durationOptionsMin = [5, 1.5] },
+        (r: GuardRule) => { r.maxNotDoneCount = 21 },
       ]
       for (const mutate of cases) {
         const rule = sampleRule()

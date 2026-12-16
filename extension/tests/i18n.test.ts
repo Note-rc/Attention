@@ -5,7 +5,6 @@ import { zh } from '@/i18n/locales/zh'
 import { getLocale, hasKey, resolveLocale, setLocale, setLocalePref, t } from '@/i18n'
 import { errorText } from '@/ui/errors'
 import { formatMinutes, formatSeconds, statusLabel } from '@/ui/format'
-import { modeLabel, strictnessLabel } from '@/ui/describe'
 import { PRESETS } from '@/ui/presets'
 
 const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
@@ -104,28 +103,25 @@ describe('t()', () => {
   })
 
   it('hasKey 区分有无文案', () => {
-    expect(hasKey('err.locked')).toBe(true)
+    expect(hasKey('err.goal_too_short')).toBe(true)
     expect(hasKey('err.nope')).toBe(false)
   })
 })
 
 describe('界面辅助函数跟随语言', () => {
-  it('时长、状态、模式', () => {
+  it('时长、状态', () => {
     expect(formatMinutes(90)).toBe('1 小时 30 分钟')
-    expect(statusLabel('expired')).toBe('时间到')
-    expect(modeLabel('goal')).toBe('带着目标')
-    expect(strictnessLabel('friction')).toBe('冷静后可用')
+    expect(statusLabel('ended')).toBe('已结束')
     setLocale('en')
     expect(formatMinutes(90)).toBe('1 h 30 min')
     expect(formatSeconds(30)).toBe('30 s')
-    expect(statusLabel('expired')).toBe("Time's up")
-    expect(modeLabel('goal')).toBe('Bring a goal')
+    expect(statusLabel('ended')).toBe('Ended')
   })
 
   it('错误提示:有文案用文案,没有则带上代码', () => {
-    expect(errorText({ ok: false, error: 'locked' } as never)).toBe(zh['err.locked'])
+    expect(errorText({ ok: false, error: 'goal_too_short' } as never)).toBe(zh['err.goal_too_short'])
     setLocale('en')
-    expect(errorText({ ok: false, error: 'locked' } as never)).toBe(en['err.locked'])
+    expect(errorText({ ok: false, error: 'goal_too_short' } as never)).toBe(en['err.goal_too_short'])
     expect(errorText({ ok: false, error: 'brand_new_code' } as never)).toContain('brand_new_code')
   })
 })

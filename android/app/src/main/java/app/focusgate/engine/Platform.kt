@@ -1,6 +1,5 @@
 package app.focusgate.engine
 
-import app.focusgate.core.SessionStatus
 import java.util.TimeZone
 
 /**
@@ -29,8 +28,7 @@ object AppClock : Clock {
  * 实现要自己切到合适的线程,且不能在调用线程里同步回调引擎(引擎持有锁)。
  *
  * scheduleWake: 设置下一次唤醒时间(引擎时钟下的时间戳),传空表示取消
- * launchGate: 在目标应用上方显示守门页;ended 不为空表示刚刚由用户主动结束了一次会话
- * launchBlocked: 在目标应用上方显示拦截页
+ * launchGate: 在目标应用上方显示守门页;ended 为真表示刚刚由用户主动结束了一次会话
  * goHome: 回到桌面,用于离开目标应用
  * notifyCheckIn: 发出“目标完成了吗”的通知(浮层不可用时的兜底)
  * cancelCheckIn: 取消该规则的询问通知
@@ -40,8 +38,7 @@ object AppClock : Clock {
  */
 interface Platform {
     fun scheduleWake(at: Long?)
-    fun launchGate(ruleId: String, packageName: String, ended: SessionStatus?)
-    fun launchBlocked(ruleId: String, packageName: String)
+    fun launchGate(ruleId: String, packageName: String, ended: Boolean)
     fun goHome()
     fun notifyCheckIn(ruleId: String, ruleName: String, goalText: String?)
     fun cancelCheckIn(ruleId: String)

@@ -78,7 +78,7 @@ export default function fsmVectorTest(): void {
     const ctx: FsmContext = buildContext(vector['ctx'])
 
     it('不修改传入的运行态和规则', 0, () => {
-      const rule = buildRule(vector['baseRule'], parseJson('{"mode":"goal"}'))
+      const rule = buildRule(vector['baseRule'], undefined)
       const started = step(
         { ruleId: rule.id },
         rule,
@@ -96,27 +96,27 @@ export default function fsmVectorTest(): void {
 
     it('同样的输入得到同样的输出(确定性)', 0, () => {
       const rule = buildRule(vector['baseRule'], undefined)
-      const event = buildEvent(parseJson('{"type":"startTime","at":1000,"sessionId":"s1","durationMin":15}'))
+      const event = buildEvent(parseJson('{"type":"startGoal","at":1000,"sessionId":"s1","goalText":"写完周报初稿","intervalMin":15}'))
       const a = step({ ruleId: rule.id }, rule, event, ctx)
       const b = step({ ruleId: rule.id }, rule, event, ctx)
       expect(JSON.stringify(a)).assertEqual(JSON.stringify(b))
     })
 
     it('phaseOf 反映运行态', 0, () => {
-      const rule = buildRule(vector['baseRule'], parseJson('{"mode":"goal"}'))
+      const rule = buildRule(vector['baseRule'], undefined)
       let runtime: RuleRuntime = { ruleId: rule.id }
-      expect(phaseOf(runtime, 0)).assertEqual('idle')
+      expect(phaseOf(runtime)).assertEqual('idle')
       runtime = step(
         runtime,
         rule,
         { type: 'startGoal', at: 0, sessionId: 's1', goalText: '写完周报初稿', intervalMin: 10 },
         ctx,
       ).runtime
-      expect(phaseOf(runtime, 1000)).assertEqual('goalSession')
+      expect(phaseOf(runtime)).assertEqual('goalSession')
       runtime = step(runtime, rule, { type: 'tick', at: 600000 }, ctx).runtime
-      expect(phaseOf(runtime, 600000)).assertEqual('checkIn')
-      expect(phaseOf({ ruleId: 'r1', lockedUntil: 5000 }, 1000)).assertEqual('blocked')
-      expect(phaseOf({ ruleId: 'r1', lockedUntil: 5000 }, 5000)).assertEqual('idle')
+      expect(phaseOf(runtime)).assertEqual('checkIn')
+      runtime = step(runtime, rule, { type: 'finish', at: 600000 }, ctx).runtime
+      expect(phaseOf(runtime)).assertEqual('idle')
     })
   })
 }

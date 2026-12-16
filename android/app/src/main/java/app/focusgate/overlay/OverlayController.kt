@@ -37,7 +37,6 @@ import app.focusgate.engine.Prompt
 import app.focusgate.engine.overlayModelFor
 import app.focusgate.engine.guardFallbackNeeded
 import app.focusgate.platform.ProtectedPackages
-import app.focusgate.ui.BlockedActivity
 import app.focusgate.ui.GateActivity
 import app.focusgate.ui.formatCountdown
 import kotlinx.coroutines.CoroutineScope
@@ -147,7 +146,7 @@ class OverlayController(
     private var cardView: View? = null
     private var cardKey: String? = null
 
-    private data class GuardLaunch(val ruleId: String, val packageName: String, val blocked: Boolean)
+    private data class GuardLaunch(val ruleId: String, val packageName: String)
     private var guardLaunch: GuardLaunch? = null
     private var guardReady = false
     private var guardView: View? = null
@@ -189,8 +188,8 @@ class OverlayController(
     }
 
     /** 全屏视频/厂商系统可能拒绝后台拉起 Activity;超过宽限期仍没显示就用无障碍窗口遮住目标应用。 */
-    fun watchGuardLaunch(ruleId: String, packageName: String, blocked: Boolean) {
-        val request = GuardLaunch(ruleId, packageName, blocked)
+    fun watchGuardLaunch(ruleId: String, packageName: String) {
+        val request = GuardLaunch(ruleId, packageName)
         if (guardLaunch == request) return
         clearGuardFallback()
         guardLaunch = request
@@ -208,7 +207,7 @@ class OverlayController(
     private fun renderGuardFallback() {
         val request = guardLaunch ?: return
         if (!guardFallbackNeeded(engine.state.value, engine.foreground.value, request.ruleId, request.packageName) ||
-            GateActivity.visibleRuleId == request.ruleId || BlockedActivity.visibleRuleId == request.ruleId
+            GateActivity.visibleRuleId == request.ruleId
         ) {
             clearGuardFallback()
             return
@@ -216,17 +215,16 @@ class OverlayController(
         if (!guardReady || guardView != null) return
         val rule = engine.state.value?.rules?.firstOrNull { it.id == request.ruleId } ?: return
         val view = card(
-            title = if (request.blocked) Str.get(R.string.blocked_title_expired) else Str.get(R.string.gate_title, rule.name),
+            title = Str.get(R.string.gate_title, rule.name),
             goal = null,
             tip = Str.get(R.string.overlay_guard_tip),
             lockButtonsOnClick = false,
             buttons = listOf(
-                Btn(Str.get(R.string.blocked_home), true) { Graph.platform.goHome() },
+                Btn(Str.get(R.string.gate_leave), true) { Graph.platform.goHome() },
                 Btn(Str.get(R.string.overlay_guard_open), false) {
-                    // 用户点击覆盖窗口后主动打开完整页面,仍保留规则原有的时长/紧急解锁约束。
-                    val cls = if (request.blocked) BlockedActivity::class.java else GateActivity::class.java
+                    // 用户点击覆盖窗口后主动打开完整的守门页
                     try {
-                        service.startActivity(Intent(service, cls)
+                        service.startActivity(Intent(service, GateActivity::class.java)
                             .putExtra(GateActivity.EXTRA_RULE_ID, request.ruleId)
                             .putExtra(GateActivity.EXTRA_PACKAGE, request.packageName)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
@@ -382,10 +380,6 @@ class OverlayController(
 
     /** 角标内容只有一个倒计时(mm:ss);最后一分钟换成警示色。等待回答时为空,角标隐藏 */
     private fun badgeText(badge: Badge): Pair<String, Boolean> = when (badge.kind) {
-        BadgeKind.TIME_LEFT -> {
-            val left = (badge.targetAt ?: 0) - clock.now()
-            formatCountdown(left) to (left < 60_000)
-        }
         BadgeKind.NEXT_CHECK_IN -> formatCountdown((badge.targetAt ?: 0) - clock.now()) to false
         BadgeKind.AWAITING -> "" to false
     }

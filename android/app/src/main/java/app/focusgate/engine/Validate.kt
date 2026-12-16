@@ -9,8 +9,6 @@ import app.focusgate.core.findTargetOwner
 enum class ValidationError(val code: String) {
     NAME_EMPTY("name_empty"),
     NAME_TOO_LONG("name_too_long"),
-    DURATION_OPTIONS_INVALID("duration_options_invalid"),
-    LOCKOUT_INVALID("lockout_invalid"),
     INTERVAL_INVALID("interval_invalid"),
     GRACE_INVALID("grace_invalid"),
     MAX_NOT_DONE_INVALID("max_not_done_invalid"),
@@ -29,7 +27,7 @@ sealed interface ValidateResult {
 }
 
 /**
- * 校验并规范化规则草稿:档位去重排序,默认时长落在档位内,应用目标检查重复和冲突。
+ * 校验并规范化规则草稿:数值范围,应用目标检查重复和冲突。
  * 网站目标在 Android 端不参与匹配,原样保留。
  */
 fun validateRuleDraft(draft: GuardRule, allRules: List<GuardRule>): ValidateResult {
@@ -37,9 +35,6 @@ fun validateRuleDraft(draft: GuardRule, allRules: List<GuardRule>): ValidateResu
     if (name.isEmpty()) return ValidateResult.Fail(ValidationError.NAME_EMPTY)
     if (name.codePointCount(0, name.length) > 30) return ValidateResult.Fail(ValidationError.NAME_TOO_LONG)
 
-    val options = draft.durationOptionsMin.distinct().sorted()
-    if (options.isEmpty() || !options.all { it in 1..1440 }) return ValidateResult.Fail(ValidationError.DURATION_OPTIONS_INVALID)
-    if (draft.lockoutMin !in 0..1440) return ValidateResult.Fail(ValidationError.LOCKOUT_INVALID)
     if (draft.checkInIntervalMin !in 1..120) return ValidateResult.Fail(ValidationError.INTERVAL_INVALID)
     if (draft.graceLeaveSec !in 0..3600) return ValidateResult.Fail(ValidationError.GRACE_INVALID)
     if (draft.maxNotDoneCount !in 1..20) return ValidateResult.Fail(ValidationError.MAX_NOT_DONE_INVALID)
@@ -57,13 +52,7 @@ fun validateRuleDraft(draft: GuardRule, allRules: List<GuardRule>): ValidateResu
         targets += t.copy(label = t.label ?: t.value)
     }
 
-    val defaultDuration = if (draft.defaultDurationMin in options) {
-        draft.defaultDurationMin
-    } else {
-        options.filter { it <= draft.defaultDurationMin }.lastOrNull() ?: options.first()
-    }
-
-    return ValidateResult.Ok(draft.copy(name = name, targets = targets, durationOptionsMin = options, defaultDurationMin = defaultDuration))
+    return ValidateResult.Ok(draft.copy(name = name, targets = targets))
 }
 
 /**
@@ -78,9 +67,6 @@ fun isValidImportPayload(data: app.focusgate.data.ExportPayload): Boolean {
             val trimmed = r.name.trim()
             if (trimmed.isEmpty() || trimmed.codePointCount(0, trimmed.length) > 30) return false
         }
-        if (r.durationOptionsMin.isEmpty() || !r.durationOptionsMin.all { it in 1..1440 }) return false
-        if (r.defaultDurationMin !in 1..1440) return false
-        if (r.lockoutMin !in 0..1440) return false
         if (r.checkInIntervalMin !in 1..120) return false
         if (r.graceLeaveSec !in 0..3600) return false
         if (r.maxNotDoneCount !in 1..20) return false

@@ -12,13 +12,11 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import app.focusgate.Graph
 import app.focusgate.BuildConfig
-import app.focusgate.core.SessionStatus
 import app.focusgate.core.TargetKind
 import app.focusgate.detect.AccessibilityForegroundDetector
 import app.focusgate.detect.FocusAccessibilityService
 import app.focusgate.engine.AppClock
 import app.focusgate.engine.Platform
-import app.focusgate.ui.BlockedActivity
 import app.focusgate.ui.GateActivity
 import kotlinx.coroutines.launch
 
@@ -28,7 +26,7 @@ private const val TAG = "FocusGate"
 private const val RELAUNCH_GUARD_MS = 1500L
 
 /**
- * 引擎的 Android 实现:唤醒、守门页、拦截页、回桌面、通知。
+ * 引擎的 Android 实现:唤醒、守门页、回桌面、通知。
  * 引擎在后台线程调用这里,所有界面操作都切到主线程。
  */
 class AndroidPlatform(
@@ -43,22 +41,14 @@ class AndroidPlatform(
 
     override fun scheduleWake(at: Long?) = wake.schedule(at)
 
-    override fun launchGate(ruleId: String, packageName: String, ended: SessionStatus?) {
+    override fun launchGate(ruleId: String, packageName: String, ended: Boolean) {
         // 用户主动结束会话后要立刻重新显示,不受防抖限制
-        if (ended == null && !allowLaunch("gate:$ruleId", GateActivity.visibleRuleId == ruleId)) return
+        if (!ended && !allowLaunch("gate:$ruleId", GateActivity.visibleRuleId == ruleId)) return
         val intent = Intent(app, GateActivity::class.java)
             .putExtra(GateActivity.EXTRA_RULE_ID, ruleId)
             .putExtra(GateActivity.EXTRA_PACKAGE, packageName)
-            .putExtra(GateActivity.EXTRA_ENDED, ended?.name)
-        startGuardTask(intent, ruleId, packageName, blocked = false)
-    }
-
-    override fun launchBlocked(ruleId: String, packageName: String) {
-        if (!allowLaunch("blocked:$ruleId", BlockedActivity.visibleRuleId == ruleId)) return
-        val intent = Intent(app, BlockedActivity::class.java)
-            .putExtra(BlockedActivity.EXTRA_RULE_ID, ruleId)
-            .putExtra(BlockedActivity.EXTRA_PACKAGE, packageName)
-        startGuardTask(intent, ruleId, packageName, blocked = true)
+            .putExtra(GateActivity.EXTRA_ENDED, ended)
+        startGuardTask(intent, ruleId, packageName)
     }
 
     override fun goHome() {
@@ -109,13 +99,13 @@ class AndroidPlatform(
         return true
     }
 
-    private fun startGuardTask(intent: Intent, ruleId: String, packageName: String, blocked: Boolean) {
+    private fun startGuardTask(intent: Intent, ruleId: String, packageName: String) {
         // 调试版可以模拟系统静默拒绝后台启动,验证覆盖窗口兜底。正式版始终尝试启动。
         val suppressed = BuildConfig.DEBUG && app.getSharedPreferences("debug", 0)
             .getBoolean("suppressGuardActivities", false)
         if (!suppressed) startTask(intent)
         main.post {
-            FocusAccessibilityService.instance?.watchGuardLaunch(ruleId, packageName, blocked)
+            FocusAccessibilityService.instance?.watchGuardLaunch(ruleId, packageName)
         }
     }
 

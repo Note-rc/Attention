@@ -1,13 +1,12 @@
 import { common } from '@kit.AbilityKit'
 import { RouteTarget } from '@focusgate/core'
 
-// 界面共用的小工具:页面参数、时间 / 时长格式、枚举与错误码到字符串资源的映射、通用控件。
+// 界面共用的小工具:页面参数、时间 / 时长格式、错误码到字符串资源的映射、通用控件。
 // 文字全部走 $r('app.string.*'),随系统语言切换(base / zh_CN / en_US)。
 
 /** 页面名,与 Navigation 的 navDestination 映射一一对应 */
 export const PAGE_RULE: string = 'rule'
 export const PAGE_GATE: string = 'gate'
-export const PAGE_BLOCKED: string = 'blocked'
 export const PAGE_CHECKIN: string = 'checkIn'
 
 /** 主色与常用颜色 */
@@ -80,31 +79,9 @@ export function durationRes(minutes: number): Resource {
   return rest === 0 ? $r('app.string.fmt_hours', h) : $r('app.string.fmt_hours_minutes', h, rest)
 }
 
-/** 规则模式的名称 */
-export function modeRes(mode: string): Resource {
-  if (mode === 'time') return $r('app.string.mode_time')
-  if (mode === 'goal') return $r('app.string.mode_goal')
-  return $r('app.string.mode_ask')
-}
-
-/** 严格度的名称 */
-export function strictRes(strictness: string): Resource {
-  if (strictness === 'none') return $r('app.string.strict_none')
-  if (strictness === 'friction') return $r('app.string.strict_friction')
-  return $r('app.string.strict_relaxed')
-}
-
-/** 严格度的说明 */
-export function strictHintRes(strictness: string): Resource {
-  if (strictness === 'none') return $r('app.string.strict_hint_none')
-  if (strictness === 'friction') return $r('app.string.strict_hint_friction')
-  return $r('app.string.strict_hint_relaxed')
-}
-
 /** 会话结束状态的名称 */
 export function sessionStatusRes(status: string): Resource {
   if (status === 'active') return $r('app.string.status_active')
-  if (status === 'expired') return $r('app.string.status_expired')
   return $r('app.string.status_ended')
 }
 
@@ -116,24 +93,16 @@ export function sessionStatusRes(status: string): Resource {
 export function errorRes(code: string, detail: string): Resource {
   if (code === 'name_empty') return $r('app.string.err_name_empty')
   if (code === 'name_too_long') return $r('app.string.err_name_too_long')
-  if (code === 'duration_options_invalid') return $r('app.string.err_duration_options_invalid')
-  if (code === 'lockout_invalid') return $r('app.string.err_lockout_invalid')
   if (code === 'interval_invalid') return $r('app.string.err_interval_invalid')
   if (code === 'grace_invalid') return $r('app.string.err_grace_invalid')
   if (code === 'max_not_done_invalid') return $r('app.string.err_max_not_done_invalid')
   if (code === 'target_duplicate') return $r('app.string.err_target_duplicate')
   if (code === 'target_conflict') return $r('app.string.err_target_conflict', detail)
-  if (code === 'locked') return $r('app.string.err_locked')
   if (code === 'session_active') return $r('app.string.err_session_active')
-  if (code === 'mode_not_allowed') return $r('app.string.err_mode_not_allowed')
-  if (code === 'invalid_duration') return $r('app.string.err_invalid_duration')
   if (code === 'goal_too_short') return $r('app.string.err_goal_too_short')
   if (code === 'invalid_interval') return $r('app.string.err_invalid_interval')
   if (code === 'no_prompt') return $r('app.string.err_no_prompt')
   if (code === 'no_goal_session') return $r('app.string.err_no_goal_session')
-  if (code === 'emergency_not_allowed') return $r('app.string.err_emergency_not_allowed')
-  if (code === 'not_locked') return $r('app.string.err_not_locked')
-  if (code === 'emergency_limit') return $r('app.string.err_emergency_limit')
   if (code === 'no_rule') return $r('app.string.err_no_rule')
   if (code === 'need_app') return $r('app.string.err_need_app')
   if (code === 'editor_need_app') return $r('app.string.editor_need_app')
@@ -149,7 +118,7 @@ export function hostContextOf(ui: UIContext): common.UIAbilityContext {
 }
 
 /**
- * 把路由目标变成页面:守门 / 冷静期 / 询问;allow 与 none 没有页面,返回 false
+ * 把路由目标变成页面:守门 / 询问;allow 与 none 没有页面,返回 false
  * stack: 导航栈
  * target: 路由目标
  * fromSystem: 是否由系统拦截页 / 通知拉起
@@ -158,7 +127,6 @@ export function hostContextOf(ui: UIContext): common.UIAbilityContext {
 export function openTarget(stack: NavPathStack, target: RouteTarget, fromSystem: boolean, replace: boolean): boolean {
   let name = ''
   if (target.kind === 'gate') name = PAGE_GATE
-  if (target.kind === 'blocked') name = PAGE_BLOCKED
   if (target.kind === 'checkIn') name = PAGE_CHECKIN
   if (name.length === 0) return false
   const param = new PageParam(target.ruleId, fromSystem)

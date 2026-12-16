@@ -6,9 +6,9 @@
 
 | 适配层能力 | 实现方式 |
 |--|--|
-| 打开检测 | 不主动检测;空闲 / 锁定时对目标加 Shield,用户打开受控 App 即见系统拦截层 |
+| 打开检测 | 不主动检测;空闲(没有进行中的目标会话)时对目标加 Shield,用户打开受控 App 即见系统拦截层 |
 | 守门界面 | Shield 文案 + 主按钮进入本 App 的 Gate 页 |
-| 定时 / 用量 | `DeviceActivity` 用量阈值 → `usageDue`;`deadlineAt` + `tick` 作墙钟兜底 |
+| 定时 / 用量 | `DeviceActivity` 用量阈值 → `usageDue`(到了目标询问时刻);`nextCheckInAt` + `tick` 作墙钟兜底。没有使用时长上限 |
 | 强制拦截 | `ManagedSettingsStore.shield` |
 | 本地存储 | App Group 容器内 JSON |
 
@@ -65,17 +65,17 @@ sequenceDiagram
   participant Monitor as DeviceActivityMonitor
   participant FSM as FocusCore
 
-  Note over Shield: 空闲或锁定时已加 shield
+  Note over Shield: 空闲时已加 shield
   User->>Shield: 打开受控 App
   Shield->>App: 主按钮进入 Gate
-  App->>FSM: open / startTime 或 startGoal
+  App->>FSM: open / startGoal
   App->>Shield: 摘掉该规则 shield
   App->>Monitor: startMonitoring 用量阈值
   Monitor->>FSM: usageDue
-  Monitor->>Shield: 重新加 shield(锁定或询问样式)
+  Monitor->>Shield: 重新加 shield(询问样式)
 ```
 
-### 空闲 / 锁定
+### 空闲
 
 - 每条规则一个命名 `ManagedSettingsStore`
 - `shield.applications`(及如需的类别 / 域名)设为所选集合
@@ -85,9 +85,8 @@ sequenceDiagram
 
 由扩展读 `state.json` 中的运行态渲染:
 
-1. **守门**:需选时长或填目标
-2. **已锁定**:显示解锁时间(惰性判断 `lockedUntil`,不必单独计时器)
-3. **询问中**:目标会话用量到点
+1. **守门**:需填目标
+2. **询问中**:目标会话用量到点
 
 ### 进入 Gate(`ShieldAction`)
 
@@ -102,9 +101,9 @@ Gate 选定后:
 1. 对该规则 store **摘掉** shield(若存在跨规则分类重叠,见下方限制处理)
 2. `DeviceActivityCenter.startMonitoring`:
    - 每次会话使用独立 `DeviceActivityName`(如 `session_<sessionId>`),会话结束或替换时显式 `stopMonitoring` 释放名额
-   - `DeviceActivityEvent` 必须设置 `includesPastActivity: false`,用量阈值:时间控制 = `durationMin`,目标会话 = 当前询问间隔
-   - **后台墙钟兜底**:主 App 挂起后无法跑 `tick`;对 `>= 15` 分钟的会话,将 `DeviceActivitySchedule.intervalEnd` 设为 `deadlineAt`,用扩展里的 `intervalDidEnd` 兜底重新加 shield(系统回调允许轻微延迟);`< 15` 分钟的会话靠用量阈值 + 本地通知提醒
-3. `eventDidReachThreshold` / `intervalDidEnd` 按 `sessionId` 做幂等校验(忽略过期会话的晚到回调)→ 送入 `usageDue` → 重新加 shield(锁定或询问样式);目标询问可再发时间敏感通知
+   - `DeviceActivityEvent` 必须设置 `includesPastActivity: false`,用量阈值 = 目标会话当前的询问间隔
+   - **后台墙钟兜底**:主 App 挂起后无法跑 `tick`;对 `>= 15` 分钟的会话,将 `DeviceActivitySchedule.intervalEnd` 设为 `nextCheckInAt`,用扩展里的 `intervalDidEnd` 兜底重新加 shield(系统回调允许轻微延迟);`< 15` 分钟的会话靠用量阈值 + 本地通知提醒
+3. `eventDidReachThreshold` / `intervalDidEnd` 按 `sessionId` 做幂等校验(忽略过期会话的晚到回调)→ 送入 `usageDue` → 重新加 shield(询问样式);目标询问可再发时间敏感通知
 
 ### 询问按钮
 
@@ -120,7 +119,7 @@ Gate 选定后:
 | 阈值过早触发 | 记录监控开始时刻;墙钟不足阈值 90% 则重新监控;事件设置 `includesPastActivity: false` |
 | 跨规则分类 / 应用重叠 | 多个命名 store 呈「最严格者胜」;在 `Enforcer.sync` 中合并有效 shield 集合(单 store 内用 `.specific(categories, except: apps)` 表达放行例外),或在校验时禁止重叠 |
 | 监控活动 ≤20、shield token ≤50、命名 store ≤50 | 规则数与每规则活动数在校验中限制,会话结束及时 `stopMonitoring` |
-| 日程最短约 15 分钟 | 5 / 10 分钟档位靠用量阈值 + 本地通知;≥15 分钟用 `intervalEnd = deadlineAt` 兜底 |
+| 日程最短约 15 分钟 | 5 / 10 分钟档位靠用量阈值 + 本地通知;≥15 分钟用 `intervalEnd = nextCheckInAt` 兜底 |
 
 ## 可选增强(MVP 之后)
 
@@ -130,6 +129,6 @@ Gate 选定后:
 ## 里程碑
 
 1. `FocusCore` + 全部测试向量通过
-2. SwiftUI:规则列表 / 编辑 / Gate / Blocked / 统计 / 设置(中英文)
+2. SwiftUI:规则列表 / 编辑 / Gate / 统计 / 设置(中英文)
 3. 三个扩展 + Enforcer,真机验证 Shield → 阈值 → 通知全链路
 4. 分发权益 → TestFlight

@@ -12,7 +12,9 @@ function session(over: Partial<Session>): Session {
   return {
     id: 's',
     ruleId: 'r',
-    mode: 'time',
+    goalText: '写完周报初稿',
+    checkInIntervalMin: 10,
+    nextCheckInAt: NOW + 10 * MIN,
     startedAt: NOW,
     endedAt: NOW + 10 * MIN,
     status: 'ended',
@@ -26,22 +28,14 @@ function session(over: Partial<Session>): Session {
 }
 
 describe('stats', () => {
-  it('汇总次数、时长和超时被拦截的次数', () => {
-    const t = totalsOf(
-      [
-        session({ mode: 'goal', status: 'ended' }),
-        session({ mode: 'goal', status: 'ended' }),
-        session({ mode: 'time', status: 'expired' }),
-        session({ mode: 'time', status: 'ended' }),
-      ],
-      NOW,
-    )
-    expect(t).toEqual({ count: 4, minutes: 40, expired: 1 })
+  it('汇总次数和时长', () => {
+    const t = totalsOf([session({}), session({}), session({}), session({})], NOW)
+    expect(t).toEqual({ count: 4, minutes: 40 })
   })
 
-  it('进行中的会话按当前时间计时,不计入超时', () => {
-    const t = totalsOf([session({ mode: 'goal', status: 'active', endedAt: undefined, startedAt: NOW - 5 * MIN })], NOW)
-    expect(t).toMatchObject({ count: 1, minutes: 5, expired: 0 })
+  it('进行中的会话按当前时间计时', () => {
+    const t = totalsOf([session({ status: 'active', endedAt: undefined, startedAt: NOW - 5 * MIN })], NOW)
+    expect(t).toEqual({ count: 1, minutes: 5 })
   })
 
   it('使用时长不含离开的时间', () => {
@@ -52,7 +46,7 @@ describe('stats', () => {
 
   it('进行中且已离开的会话算到离开那一刻', () => {
     const t = totalsOf(
-      [session({ mode: 'goal', status: 'active', endedAt: undefined, startedAt: NOW - 30 * MIN, leftAt: NOW - 20 * MIN, awayMs: 2 * MIN })],
+      [session({ status: 'active', endedAt: undefined, startedAt: NOW - 30 * MIN, leftAt: NOW - 20 * MIN, awayMs: 2 * MIN })],
       NOW,
     )
     expect(t.minutes).toBe(8)

@@ -4,7 +4,7 @@ import type { ContentScriptContext } from 'wxt/utils/content-script-context'
 import { send, type PageState } from '@/engine/messages'
 import { localeReady, t } from '@/i18n'
 
-// 浮层:在命中会话的页面右下角只显示一个小小的倒计时(不拦截鼠标,不挡住页面操作),到点时弹出“完成了吗?”。
+// 浮层:在命中会话的页面右下角只显示一个小小的倒计时(距离下一次回头看,不拦截鼠标,不挡住页面操作),到点时弹出“完成了吗?”。
 // 通过 scripting.executeScript 按需注入(registration: 'runtime'),不在 manifest 里声明。
 
 const HOST_ID = '__focus_gate_overlay__'
@@ -174,13 +174,11 @@ function install(ctx: ContentScriptContext) {
     }
     const now = s.leftAt ?? serverNow()
     // 等待回答时会弹出对话框,此时不再显示角标
-    const awaiting = s.mode === 'goal' && s.awaitingAnswerSince !== undefined
-    const until = s.mode === 'time' ? s.deadlineAt : s.nextCheckInAt
-    if (awaiting || until === undefined) {
+    if (s.awaitingAnswerSince !== undefined) {
       els.badge.style.display = 'none'
     } else {
       els.badge.style.display = 'block'
-      els.badge.textContent = countdown(until - now)
+      els.badge.textContent = countdown(s.nextCheckInAt - now)
     }
 
     // “建议离开”的提示在回答“还没”之后出现,此时已经不是待回答阶段,所以单独用一个标记
@@ -188,7 +186,7 @@ function install(ctx: ContentScriptContext) {
     els.backdrop.style.display = asking || suggestLeave ? 'flex' : 'none'
     if (asking || suggestLeave) {
       els.title.textContent = t(suggestLeave ? 'overlay.leaveTitle' : 'overlay.title')
-      els.goal.textContent = s.goalText ?? ''
+      els.goal.textContent = s.goalText
       els.tip.style.display = suggestLeave ? 'block' : 'none'
       els.tip.textContent = t('overlay.leaveTip', { n: s.notYetStreak })
       els.doneBtn.style.display = suggestLeave ? 'none' : ''
@@ -230,8 +228,7 @@ function install(ctx: ContentScriptContext) {
       return
     }
     const now = serverNow()
-    if (s.mode === 'time' && s.deadlineAt !== undefined && now >= s.deadlineAt) void kick()
-    else if (s.mode === 'goal' && s.awaitingAnswerSince === undefined && s.nextCheckInAt !== undefined && now >= s.nextCheckInAt) void kick()
+    if (s.awaitingAnswerSince === undefined && now >= s.nextCheckInAt) void kick()
     else render()
   }, 1000)
   ctx.setInterval(() => void refresh(), RESYNC_MS)

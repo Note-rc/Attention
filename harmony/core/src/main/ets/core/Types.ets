@@ -30,66 +30,74 @@ export interface GuardTarget {
   addedAt: number
 }
 
-export type RuleMode = 'time' | 'goal' | 'ask'
-export type Strictness = 'none' | 'friction' | 'relaxed'
-
+/**
+ * id: 规则唯一标识
+ * name: 规则名称
+ * targets: 受控目标列表
+ * enabled: 是否启用
+ * checkInIntervalMin: 目标询问间隔上限(分钟),守门页只能选不大于它的档位
+ * graceLeaveSec: 离开宽限秒数(托管平台不生效)
+ * maxNotDoneCount: 连续“还没完成”达到多少次后升级提醒
+ */
 export interface GuardRule extends SyncMeta {
   id: string
   name: string
   targets: GuardTarget[]
   enabled: boolean
-  mode: RuleMode
-  defaultDurationMin: number
-  durationOptionsMin: number[]
-  lockoutMin: number
   checkInIntervalMin: number
   graceLeaveSec: number
   maxNotDoneCount: number
-  strictness: Strictness
 }
 
 export type CheckInAnswer = 'done' | 'notYet' | 'giveUp'
 export type FinishAnswer = 'done' | 'giveUp'
-export type SessionStatus = 'active' | 'ended' | 'expired'
-export type SessionMode = 'time' | 'goal'
+export type SessionStatus = 'active' | 'ended'
 
 export interface CheckInRecord {
   at: number
   answer: CheckInAnswer
 }
 
+/**
+ * id: 会话唯一标识
+ * ruleId: 所属规则
+ * startedAt: 开始时间戳
+ * targetValue: 触发本次会话的目标(域名或包名),事件没带时没有
+ * targetLabel: 触发目标的展示名,事件没带时没有
+ * endedAt: 结束时间戳(进行中为空)
+ * goalText: 本次目标文本
+ * checkInIntervalMin: 当前询问间隔(分钟),升级提醒时会被缩短
+ * nextCheckInAt: 下一次询问时间戳
+ * awaitingAnswerSince: 已弹出询问、正在等待回答的起始时间戳,未询问时为空
+ * leftAt: 用户离开目标的时间戳,在目标内时为空
+ * awayMs: 已经回来的离开累计时长(毫秒),统计使用时长时要扣掉
+ * checkIns: 询问记录
+ * status: 会话状态(active 进行中 / ended 已结束)
+ */
 export interface Session extends SyncMeta {
   id: string
   ruleId: string
-  mode: SessionMode
   startedAt: number
   targetValue?: string
   targetLabel?: string
   endedAt?: number
-  deadlineAt?: number
-  goalText?: string
-  checkInIntervalMin?: number
-  nextCheckInAt?: number
+  goalText: string
+  checkInIntervalMin: number
+  nextCheckInAt: number
   awaitingAnswerSince?: number
   leftAt?: number
   awayMs?: number
-  emergency?: boolean
-  /**
-   * 按使用量计时的额度(分钟),仅鸿蒙端使用:有值表示额度由系统共享时长策略只累计所选应用的前台使用,
-   * 墙钟不会让会话到期,由额度用尽的回调(usageDue)结算;此时 deadlineAt 只是兜底时限(见 USAGE_SESSION_MAX_MS)。
-   * 其他平台的实现读到这个字段会直接忽略。
-   */
-  usageQuotaMin?: number
   checkIns: CheckInRecord[]
   status: SessionStatus
 }
 
+/**
+ * ruleId: 所属规则
+ * session: 进行中的会话,没有则为空
+ */
 export interface RuleRuntime {
   ruleId: string
   session?: Session
-  lockedUntil?: number
-  emergencyDay?: string
-  emergencyUsed?: number
 }
 
 export interface Settings extends SyncMeta {
@@ -103,23 +111,18 @@ export interface FsmContext {
 
 export type FsmEventType =
   | 'open'
-  | 'startTime'
   | 'startGoal'
   | 'tick'
   | 'answer'
   | 'finish'
   | 'leave'
   | 'return'
-  | 'emergencyUnlock'
   | 'usageDue'
 
 export interface FsmEvent {
   type: FsmEventType
   at: number
   sessionId?: string
-  durationMin?: number
-  /** 仅 startTime:时长按使用量计(会话记录 usageQuotaMin,墙钟不结算),由支持共享时长策略的平台设置 */
-  byUsage?: boolean
   goalText?: string
   intervalMin?: number
   answer?: CheckInAnswer
@@ -129,23 +132,15 @@ export interface FsmEvent {
 }
 
 export type RejectReason =
-  | 'locked'
   | 'session_active'
-  | 'mode_not_allowed'
-  | 'invalid_duration'
   | 'goal_too_short'
   | 'invalid_interval'
   | 'no_prompt'
   | 'no_goal_session'
-  | 'emergency_not_allowed'
-  | 'not_locked'
-  | 'emergency_limit'
-
-export type BlockReason = 'expired' | 'lockout'
 
 export interface FsmEffect {
-  type: 'gate' | 'allow' | 'block' | 'promptCheckIn' | 'suggestLeave' | 'sessionEnded' | 'rejected'
-  reason?: BlockReason | RejectReason
+  type: 'gate' | 'allow' | 'promptCheckIn' | 'suggestLeave' | 'sessionEnded' | 'rejected'
+  reason?: RejectReason
   session?: Session
 }
 
@@ -154,7 +149,7 @@ export interface FsmResult {
   effects: FsmEffect[]
 }
 
-export type RuntimePhase = 'idle' | 'timeSession' | 'goalSession' | 'checkIn' | 'blocked'
+export type RuntimePhase = 'idle' | 'goalSession' | 'checkIn'
 
 export interface AppState {
   rules: GuardRule[]

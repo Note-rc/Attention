@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import app.focusgate.R
 import app.focusgate.Str
 import app.focusgate.core.Session
-import app.focusgate.core.SessionMode
 import app.focusgate.core.SessionStatus
 import app.focusgate.core.usedMs
 import app.focusgate.data.AppState
@@ -85,11 +84,10 @@ private fun BarChart(values: List<Int>, firstLabel: String, lastLabel: String) {
 private fun statusTone(status: SessionStatus): Tone = when (status) {
     SessionStatus.ACTIVE -> Tone.INFO
     SessionStatus.ENDED -> Tone.OK
-    SessionStatus.EXPIRED -> Tone.DANGER
 }
 
 /**
- * 统计页:选一个时间范围,看打开次数、总用时、超时和放弃次数、每日用时,以及各规则和最近的会话。
+ * 统计页:选一个时间范围,看打开次数、总用时、每日用时,以及各规则和最近的会话。
  *
  * state: 当前全部状态
  * now: 当前时间,进行中的会话按它计时
@@ -122,7 +120,6 @@ fun StatsScreen(state: AppState, now: Long, modifier: Modifier = Modifier) {
             Metric(stringResource(R.string.stats_opens), "${totals.count}", modifier = Modifier.weight(1f))
             Metric(stringResource(R.string.stats_total_time), if (totals.minutes == 0 && totals.count > 0) stringResource(R.string.fmt_under_minute) else formatMinutes(totals.minutes), modifier = Modifier.weight(1f))
         }
-        Metric(stringResource(R.string.stats_expired), "${totals.expired}", modifier = Modifier.fillMaxWidth())
 
         if (days > 1) {
             Panel {
@@ -176,14 +173,9 @@ fun StatsScreen(state: AppState, now: Long, modifier: Modifier = Modifier) {
 @Composable
 private fun SessionRow(s: Session, ruleName: String, now: Long) {
     val minutes = maxOf(1, Math.round(usedMs(s, now) / 60_000.0).toInt())
-    val content = when {
-        s.mode == SessionMode.GOAL -> s.goalText.orEmpty()
-        s.emergency == true -> stringResource(R.string.stats_emergency)
-        else -> stringResource(R.string.mode_time)
-    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
-            Text("$ruleName · $content", style = MaterialTheme.typography.bodyMedium)
+            Text("$ruleName · ${s.goalText}", style = MaterialTheme.typography.bodyMedium)
             // 显示是哪个应用打开的;旧记录没有应用信息时不显示这一项
             val target = targetNameOf(s)
             val detail = listOfNotNull(target, formatDateTime(s.startedAt), formatMinutes(minutes)).joinToString(" · ")

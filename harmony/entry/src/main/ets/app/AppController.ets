@@ -4,7 +4,6 @@ import { util } from '@kit.ArkTS'
 import { BusinessError } from '@kit.BasicServicesKit'
 import {
   AppState,
-  BlockedInfo,
   CheckInAnswer,
   Enforcer,
   FinishAnswer,
@@ -19,7 +18,6 @@ import {
   RuleRuntime,
   RuntimePhase,
   SoftEnforcer,
-  blockedInfoOf,
   copyRule,
   createDefaultRule,
   createDefaultSettings,
@@ -34,8 +32,7 @@ import {
   step,
   stopRule,
   deleteRule,
-  remainingSeconds,
-  usageQuotaOf,
+  secondsToNextCheckIn,
   validateRuleDraft,
 } from '@focusgate/core'
 import { createGuardBinding } from 'entry/ets/enforcer/GuardBindingFactory'
@@ -96,7 +93,7 @@ function readNoticeHint(want: Want): NoticeHint | undefined {
   const raw = want.parameters
   if (raw === undefined) return undefined
   const action = raw[WANT_PARAM_ACTION]
-  if (action !== 'blocked' && action !== 'checkIn') return undefined
+  if (action !== 'checkIn') return undefined
   const strategy = raw[WANT_PARAM_STRATEGY]
   return { action: action as NotifyAction, strategy: typeof strategy === 'string' ? strategy : '' }
 }
@@ -112,7 +109,7 @@ export interface NoticeHint {
 
 /**
  * ok: 命令是否已执行
- * reason: 失败原因:状态机的拒绝原因(locked / session_active / goal_too_short ...)或本层错误(no_rule / need_app);成功为空串
+ * reason: 失败原因:状态机的拒绝原因(session_active / goal_too_short ...)或本层错误(no_rule / need_app);成功为空串
  * effects: 状态机产生的效果
  */
 export interface CommandResult {
@@ -355,7 +352,7 @@ export class AppController {
   }
 
   /**
-   * 对规则送入 open 事件并得出该打开哪个页面(守门 / 冷静期 / 询问 / 已放行)
+   * 对规则送入 open 事件并得出该打开哪个页面(守门 / 询问 / 已放行)
    * ruleId: 规则 ID
    */
   async openRule(ruleId: string): Promise<RouteTarget> {
@@ -364,35 +361,9 @@ export class AppController {
       const effects = this.applyEvent(ruleId, { type: 'open', at: Date.now() })
       this.persist()
       await this.syncEnforcer()
-      route = routeAfterOpen(this.state, ruleId, effects, Date.now())
+      route = routeAfterOpen(this.state, ruleId, effects)
     })
     return route
-  }
-
-  /**
-   * 对规则开始一次时间会话。守护授权下按使用量计时(只累计所选应用的前台使用),soft 按墙钟。
-   * ruleId: 规则 ID
-   * durationMin: 时长(分钟),必须在规则的档位内;缺省为规则默认时长
-   * trial: 开发试用:允许 1 分钟档位而不改动规则的档位设置
-   */
-  async startTime(ruleId: string, durationMin?: number, trial: boolean = false): Promise<CommandResult> {
-    const rule = this.findRule(ruleId)
-    if (rule === undefined || rule.deleted) return this.reject('no_rule')
-    if (this.enforcerKind === 'guardKit' && harmonyTokensOf(rule).length === 0) return this.reject('need_app')
-    const minutes = durationMin ?? rule.defaultDurationMin
-    let effective: GuardRule | undefined = undefined
-    if (trial && rule.durationOptionsMin.indexOf(minutes) < 0) {
-      effective = copyRule(rule)
-      effective.durationOptionsMin.push(minutes)
-    }
-    return this.runCommand(ruleId, (now: number): FsmEvent => ({
-      type: 'startTime',
-      at: now,
-      sessionId: util.generateRandomUUID(),
-      durationMin: minutes,
-      // 守护授权下按使用量计时:系统只累计所选应用的前台使用,离开即暂停;soft 没有系统策略,按墙钟
-      byUsage: this.enforcerKind === 'guardKit',
-    }), effective)
   }
 
   /**
@@ -433,19 +404,7 @@ export class AppController {
   }
 
   /**
-   * 冷静期内紧急解锁:开始一段 5 分钟的墙钟时间会话,每天次数受规则严格度限制
-   * ruleId: 规则 ID
-   */
-  emergencyUnlock(ruleId: string): Promise<CommandResult> {
-    return this.runCommand(ruleId, (now: number): FsmEvent => ({
-      type: 'emergencyUnlock',
-      at: now,
-      sessionId: util.generateRandomUUID(),
-    }))
-  }
-
-  /**
-   * 停止并暂停规则:结束进行中的会话、清除冷静期,随后撤销该规则的系统限制
+   * 停止并暂停规则:结束进行中的会话,随后撤销该规则的系统限制
    * ruleId: 规则 ID
    */
   stop(ruleId: string): Promise<void> {
@@ -468,23 +427,17 @@ export class AppController {
     })
   }
 
-  remaining(ruleId: string): number {
-    return remainingSeconds(this.state, ruleId, Date.now())
-  }
-
-  /** 按使用量计时的进行中会话的额度(分钟);墙钟会话或没有会话为 undefined */
-  usageQuota(ruleId: string): number | undefined {
-    return usageQuotaOf(this.state, ruleId)
+  /**
+   * 距离下一次询问的秒数,没有进行中的会话、正在等待回答或离开中返回 0
+   * ruleId: 规则 ID
+   */
+  secondsToCheckIn(ruleId: string): number {
+    return secondsToNextCheckIn(this.state, ruleId, Date.now())
   }
 
   /** Gate 页展示的数据,规则不存在或已停用为 undefined */
   gateInfo(ruleId: string): GateInfo | undefined {
     return gateInfoOf(this.state, ruleId, Date.now(), tzOffsetMin())
-  }
-
-  /** 拦截页展示的数据,规则不存在或已删除为 undefined */
-  blockedInfo(ruleId: string): BlockedInfo | undefined {
-    return blockedInfoOf(this.state, ruleId, Date.now(), tzOffsetMin())
   }
 
   /** 设备时区偏移分钟数,统计分日用 */
@@ -532,9 +485,8 @@ export class AppController {
    * 执行一条会话命令:事件在队列里用统一的当前时间生成,被状态机拒绝时 ok 为 false 并带上原因
    * ruleId: 规则 ID
    * build: 由当前时间生成事件
-   * effective: 状态机使用的规则(开发试用时是带额外档位的副本),缺省用状态里的规则
    */
-  private async runCommand(ruleId: string, build: (now: number) => FsmEvent, effective?: GuardRule): Promise<CommandResult> {
+  private async runCommand(ruleId: string, build: (now: number) => FsmEvent): Promise<CommandResult> {
     let effects: FsmEffect[] = []
     let missing = false
     await this.enqueue(async () => {
@@ -549,7 +501,7 @@ export class AppController {
         rule.updatedAt = Date.now()
         rule.deviceId = this.state.deviceId
       }
-      effects = this.applyEvent(ruleId, build(Date.now()), effective)
+      effects = this.applyEvent(ruleId, build(Date.now()))
       this.persist()
       await this.syncEnforcer()
     })
@@ -562,7 +514,7 @@ export class AppController {
 
   /**
    * 处理从系统拦截页或通知拉起本应用的 want:按 resolveGuardWant 得到的事件顺序送入状态机,
-   * 并得出该打开的页面(守门 / 冷静期 / 询问),放入待处理路由并通知界面。
+   * 并得出该打开的页面(守门 / 询问),放入待处理路由并通知界面。
    */
   async handleWant(want: Want): Promise<void> {
     await this.drainInbox()
@@ -580,9 +532,9 @@ export class AppController {
         }
         this.persist()
         await this.syncEnforcer()
-        route = routeAfterOpen(this.state, ruleId, openEffects, Date.now())
+        route = routeAfterOpen(this.state, ruleId, openEffects)
       } else if (hint !== undefined) {
-        route = routeFromNotice(this.state, { action: hint.action, strategy: hint.strategy }, Date.now())
+        route = routeFromNotice(this.state, { action: hint.action, strategy: hint.strategy })
       }
     })
     if (route.kind === 'none' || route.kind === 'allow') return
@@ -681,7 +633,7 @@ export class AppController {
   phaseOfRule(ruleId: string): RuntimePhase {
     const runtime = this.state.runtime[ruleId]
     if (runtime === undefined) return 'idle'
-    return phaseOf(runtime, Date.now())
+    return phaseOf(runtime)
   }
 
   private findRule(ruleId: string): GuardRule | undefined {
@@ -691,8 +643,8 @@ export class AppController {
     return undefined
   }
 
-  private applyEvent(ruleId: string, event: FsmEvent, effective?: GuardRule): FsmEffect[] {
-    const rule = effective ?? this.findRule(ruleId)
+  private applyEvent(ruleId: string, event: FsmEvent): FsmEffect[] {
+    const rule = this.findRule(ruleId)
     if (rule === undefined) return []
     const empty: RuleRuntime = { ruleId: ruleId }
     const runtime = this.state.runtime[ruleId] ?? empty

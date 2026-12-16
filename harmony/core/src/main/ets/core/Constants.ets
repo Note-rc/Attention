@@ -1,4 +1,4 @@
-import { GuardRule, Settings, Strictness } from './Types'
+import { GuardRule, Settings } from './Types'
 
 // 常量,与 docs/spec/data-model.md 保持一致。
 
@@ -10,15 +10,6 @@ export const GOAL_MIN_LENGTH: number = 2
 export const CHECKIN_OPTIONS_MIN: number[] = [5, 10, 15, 30]
 export const CHECKIN_REPROMPT_MS: number = 120_000
 export const ESCALATE_MIN_INTERVAL_MIN: number = 1
-export const EMERGENCY_UNLOCK_MIN: number = 5
-/** 按使用量计时的会话兜底时限:超过这么久额度仍没用完(期间没打开过所选应用),会话按普通结束处理 */
-export const USAGE_SESSION_MAX_MS: number = DAY_MS
-
-export function emergencyLimitPerDay(strictness: Strictness): number {
-  if (strictness === 'none') return 0
-  if (strictness === 'friction') return 1
-  return 3
-}
 
 /**
  * 创建带默认值的新规则
@@ -33,14 +24,9 @@ export function createDefaultRule(id: string, deviceId: string, now: number, nam
     name,
     targets: [],
     enabled: true,
-    mode: 'ask',
-    defaultDurationMin: 15,
-    durationOptionsMin: [5, 10, 15, 30],
-    lockoutMin: 30,
     checkInIntervalMin: 15,
     graceLeaveSec: 600,
     maxNotDoneCount: 3,
-    strictness: 'friction',
     deviceId,
     schemaVersion: SCHEMA_VERSION,
     updatedAt: now,

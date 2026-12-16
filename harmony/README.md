@@ -82,10 +82,11 @@ scripts/device-smoke.sh tap 636 1487    # 设备像素坐标(本机 1272x2860)
 
 ## 现状
 
-- 已完成:`core` 纯逻辑与单测、工程骨架、`AppController` / `StateStore` / `InboxStore`、`GuardKitEnforcer` 与真实绑定、`EntryAbility`(`onCreate` / `onNewWant` 解析系统拦截页与通知点击的 want)、守护扩展(`onStart` 写 inbox + 尽力发通知)、按使用量计时。
-- 界面:`Navigation` + 底部 `Tabs`(规则 / 统计 / 设置),规则编辑、守门(时间 / 目标)、冷静期拦截(含紧急解锁)、目标询问;文案有 `base` / `zh_CN` / `en_US` 三套资源。开发者区(设置页底部)有 1 分钟用量试用与真机实验场(`guard` 才显示)。
-- **没有做**:导出 / 导入;按使用量计时的剩余额度(系统在当前 SDK 下不提供,界面只显示额度);自定义系统拦截页。
-- 已使用本机 DevEco 工具链与 HarmonyOS SDK 6.1.1(API 24) 编译 `soft` / `guard` debug HAP 并校验。185 项宿主机核心测试与两个变体的类型检查通过。**`guard` 已在真机逐项验证**:授权、选应用、规则增删改、Gate、按使用量计时到期拦截、冷静期与紧急解锁、后台结算、通知点击回流、目标询问、统计与设置。**尚未验证**:全屏视频被打断、通知冷启动、英文界面实机、设备侧 Hypium、`soft` 装机。详见 [`docs/platform/harmony.md`](../docs/platform/harmony.md) 的“尚未验证的假设”。
+- 已完成:`core` 纯逻辑与单测、工程骨架、`AppController` / `StateStore` / `InboxStore`、`GuardKitEnforcer` 与真实绑定、`EntryAbility`(`onCreate` / `onNewWant` 解析系统拦截页与通知点击的 want)、守护扩展(`onStart` 写 inbox + 尽力发通知)。
+- 界面:`Navigation` + 底部 `Tabs`(规则 / 统计 / 设置),规则编辑、守门(写目标 + 回看间隔)、目标询问;文案有 `base` / `zh_CN` / `en_US` 三套资源。开发者区(设置页底部)有真机实验场(`guard` 才显示)。
+- **没有做**:导出 / 导入;自定义系统拦截页。
+- **限定时长已移除**:应用只帮你守住注意力(写目标 + 定期回看),没有使用时长上限、冷静期与紧急解锁。旧版本留下的限定时长会话读取时直接丢弃,规则里的旧字段忽略。
+- 已使用本机 DevEco 工具链与 HarmonyOS SDK 6.1.1(API 24) 编译 `soft` / `guard` debug HAP 并校验。137 项宿主机核心测试与两个变体的类型检查通过(移除限定时长之后只重跑了宿主机自检,尚未用 DevEco 重新编译)。**`guard` 在移除限定时长之前已在真机逐项验证**:授权、选应用、规则增删改、Gate、后台结算、通知点击回流、目标询问、统计与设置;移除之后的版本待重新回归。**尚未验证**:全屏视频被打断、通知冷启动、英文界面实机、设备侧 Hypium、`soft` 装机。详见 [`docs/platform/harmony.md`](../docs/platform/harmony.md) 的“尚未验证的假设”。
 
 ## 与 Android 的差异(摘要)
 

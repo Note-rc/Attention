@@ -41,6 +41,7 @@ public final class VectorSuite {
         try runFsmFile("fsm-managed.json")
         try runMergeFile("merge.json")
         runExportAndImportChecks()
+        runLegacyImportChecks()
     }
 
     /// 运行会话状态机向量文件(`cases` 与 `wakeCases`)
@@ -153,9 +154,37 @@ public final class VectorSuite {
         expect(isValidImportPayload(ExportPayload(version: 1, rules: [rule])), "合法载荷应通过校验")
 
         var badRule = rule
-        badRule.lockoutMin = -1
-        expect(!isValidImportPayload(ExportPayload(version: 1, rules: [badRule])), "lockoutMin 为负数应被拒绝")
+        badRule.checkInIntervalMin = 0
+        expect(!isValidImportPayload(ExportPayload(version: 1, rules: [badRule])), "checkInIntervalMin 为 0 应被拒绝")
         expect(!isValidImportPayload(ExportPayload(version: 2, rules: [rule])), "未知版本应被拒绝")
+    }
+
+    /// 旧版本的限定时长会话读入时丢弃,旧规则里多出来的字段被忽略
+    public func runLegacyImportChecks() {
+        cases += 1
+        let json = """
+        {"version":1,"rules":[{"id":"r1","name":"短视频","targets":[],"enabled":true,"mode":"time","defaultDurationMin":15,
+        "durationOptionsMin":[5,10,15,30],"lockoutMin":30,"checkInIntervalMin":15,"graceLeaveSec":60,"maxNotDoneCount":3,
+        "strictness":"friction","pendingChange":{"patch":{"lockoutMin":0},"effectiveAt":9},
+        "deviceId":"d1","schemaVersion":1,"updatedAt":1,"deleted":false}],
+        "sessions":[
+        {"id":"t1","ruleId":"r1","mode":"time","startedAt":1,"endedAt":2,"deadlineAt":3,"checkIns":[],"status":"expired","deviceId":"d1","schemaVersion":1,"updatedAt":2,"deleted":false},
+        {"id":"t2","ruleId":"r1","mode":"time","startedAt":1,"endedAt":2,"deadlineAt":3,"checkIns":[],"status":"ended","deviceId":"d1","schemaVersion":1,"updatedAt":2,"deleted":false},
+        {"id":"g1","ruleId":"r1","mode":"goal","goalText":"写完周报初稿","checkInIntervalMin":10,"nextCheckInAt":5,"startedAt":1,"endedAt":2,
+         "checkIns":[],"status":"completed","deviceId":"d1","schemaVersion":1,"updatedAt":2,"deleted":false}
+        ]}
+        """
+        do {
+            let payload = try JSONDecoder().decode(ExportPayload.self, from: Data(json.utf8))
+            expect(payload.rules.count == 1 && payload.rules[0].checkInIntervalMin == 15, "旧规则应当读成普通的目标规则")
+            expect(payload.sessions.map(\.id) == ["g1"], "限定时长会话应被丢弃,带目标的旧会话保留,实际: \(payload.sessions.map(\.id))")
+            expect(payload.sessions.first?.status == .ended, "completed 应读成 ended")
+            expect(isValidImportPayload(payload), "丢弃旧会话后载荷应通过校验")
+            let out = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+            expect(!out.contains("lockoutMin") && !out.contains("deadlineAt") && !out.contains("\"mode\""), "再导出不应带旧字段")
+        } catch {
+            expect(false, "导入含旧会话的载荷不应抛错: \(error)")
+        }
     }
 
     // MARK: - 加载与解码
@@ -198,14 +227,9 @@ public final class VectorSuite {
             name: merged["name"] as! String,
             targets: (merged["targets"] as? [Any] ?? []).map(expandTarget),
             enabled: merged["enabled"] as? Bool ?? true,
-            mode: RuleMode(rawValue: merged["mode"] as? String ?? "ask")!,
-            defaultDurationMin: (merged["defaultDurationMin"] as? NSNumber)?.intValue ?? 15,
-            durationOptionsMin: (merged["durationOptionsMin"] as? [NSNumber] ?? [5, 10, 15, 30]).map(\.intValue),
-            lockoutMin: (merged["lockoutMin"] as? NSNumber)?.intValue ?? 30,
             checkInIntervalMin: (merged["checkInIntervalMin"] as? NSNumber)?.intValue ?? 15,
             graceLeaveSec: (merged["graceLeaveSec"] as? NSNumber)?.intValue ?? 60,
             maxNotDoneCount: (merged["maxNotDoneCount"] as? NSNumber)?.intValue ?? 3,
-            strictness: Strictness(rawValue: merged["strictness"] as? String ?? "friction")!,
             deviceId: merged["deviceId"] as? String ?? "dev-a",
             schemaVersion: (merged["schemaVersion"] as? NSNumber)?.intValue ?? 1,
             updatedAt: (merged["updatedAt"] as? NSNumber)?.int64Value ?? 0,
@@ -222,23 +246,19 @@ public final class VectorSuite {
         switch statusRaw {
         case "active": status = .active
         case "ended", "completed", "abandoned": status = .ended
-        case "expired": status = .expired
         default: fatalError("unknown status \(statusRaw)")
         }
         return Session(
             id: d["id"] as! String,
             ruleId: d["ruleId"] as? String ?? "r1",
-            mode: SessionMode(rawValue: d["mode"] as? String ?? "time")!,
             startedAt: (d["startedAt"] as? NSNumber)?.int64Value ?? 0,
             endedAt: (d["endedAt"] as? NSNumber)?.int64Value,
-            deadlineAt: (d["deadlineAt"] as? NSNumber)?.int64Value,
-            goalText: d["goalText"] as? String,
-            checkInIntervalMin: (d["checkInIntervalMin"] as? NSNumber)?.intValue,
-            nextCheckInAt: (d["nextCheckInAt"] as? NSNumber)?.int64Value,
+            goalText: d["goalText"] as? String ?? "写完周报初稿",
+            checkInIntervalMin: (d["checkInIntervalMin"] as? NSNumber)?.intValue ?? 10,
+            nextCheckInAt: (d["nextCheckInAt"] as? NSNumber)?.int64Value ?? 0,
             awaitingAnswerSince: (d["awaitingAnswerSince"] as? NSNumber)?.int64Value,
             leftAt: (d["leftAt"] as? NSNumber)?.int64Value,
             awayMs: (d["awayMs"] as? NSNumber)?.int64Value,
-            emergency: d["emergency"] as? Bool,
             targetValue: d["targetValue"] as? String,
             targetLabel: d["targetLabel"] as? String,
             checkIns: checkIns,
@@ -253,10 +273,7 @@ public final class VectorSuite {
     private func decodeRuntime(_ d: [String: Any]) -> RuleRuntime {
         RuleRuntime(
             ruleId: d["ruleId"] as? String ?? "r1",
-            session: (d["session"] as? [String: Any]).map(decodeSession),
-            lockedUntil: (d["lockedUntil"] as? NSNumber)?.int64Value,
-            emergencyDay: d["emergencyDay"] as? String,
-            emergencyUsed: (d["emergencyUsed"] as? NSNumber)?.intValue
+            session: (d["session"] as? [String: Any]).map(decodeSession)
         )
     }
 
@@ -275,14 +292,6 @@ public final class VectorSuite {
         let at = (d["at"] as! NSNumber).int64Value
         switch type {
         case "open": return .open(at: at)
-        case "startTime":
-            return .startTime(
-                at: at,
-                sessionId: d["sessionId"] as! String,
-                durationMin: (d["durationMin"] as! NSNumber).intValue,
-                targetValue: d["targetValue"] as? String,
-                targetLabel: d["targetLabel"] as? String
-            )
         case "startGoal":
             return .startGoal(
                 at: at,
@@ -297,13 +306,6 @@ public final class VectorSuite {
         case "finish": return .finish(at: at, answer: FinishAnswer(rawValue: d["answer"] as! String)!)
         case "leave": return .leave(at: at)
         case "return": return .return(at: at)
-        case "emergencyUnlock":
-            return .emergencyUnlock(
-                at: at,
-                sessionId: d["sessionId"] as! String,
-                targetValue: d["targetValue"] as? String,
-                targetLabel: d["targetLabel"] as? String
-            )
         case "usageDue": return .usageDue(at: at)
         default: fatalError("unknown event \(type)")
         }
@@ -321,7 +323,6 @@ public final class VectorSuite {
         switch effect {
         case .gate: return ["type": "gate"]
         case .allow: return ["type": "allow"]
-        case .block(let reason): return ["type": "block", "reason": reason.rawValue]
         case .promptCheckIn: return ["type": "promptCheckIn"]
         case .suggestLeave: return ["type": "suggestLeave"]
         case .sessionEnded(let s): return ["type": "sessionEnded", "session": try encodeToDict(s)]

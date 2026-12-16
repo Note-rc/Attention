@@ -6,8 +6,6 @@ import android.content.Intent
 import android.util.Log
 import app.focusgate.Graph
 import app.focusgate.core.GuardTarget
-import app.focusgate.core.RuleMode
-import app.focusgate.core.Strictness
 import app.focusgate.core.TargetKind
 import app.focusgate.core.createDefaultRule
 import app.focusgate.detect.FocusAccessibilityService
@@ -21,8 +19,7 @@ private const val TAG = "FocusGateDebug"
  * 仅调试版存在的广播入口,供端到端测试通过 adb 驱动:
  *
  *   RESET                           清空全部数据,并把快进的时钟偏移归零
- *   SEED --es package P [--es mode time|goal|ask] [--es name N] [--ei lockout M] [--ei grace S]
- *        [--ei maxNotDone N] [--es strictness none|friction|relaxed] [--ei interval M] [--es id ID]
+ *   SEED --es package P [--es name N] [--ei grace S] [--ei maxNotDone N] [--ei interval M] [--es id ID]
  *                                   新建一条以应用 P 为目标的规则
  *   ADVANCE [--ei minutes M] [--ei seconds S]   把引擎时钟快进,并立即结算到期事件
  *   TICK                            立即结算到期事件
@@ -77,23 +74,10 @@ class DebugReceiver : BroadcastReceiver() {
 
     private suspend fun seed(intent: Intent) {
         val pkg = intent.getStringExtra("package") ?: error("缺少 --es package")
-        val mode = when (intent.getStringExtra("mode")) {
-            "time" -> RuleMode.TIME
-            "goal" -> RuleMode.GOAL
-            else -> RuleMode.ASK
-        }
-        val strictness = when (intent.getStringExtra("strictness")) {
-            "none" -> Strictness.NONE
-            "relaxed" -> Strictness.RELAXED
-            else -> Strictness.FRICTION
-        }
         val now = AppClock.now()
         val base = createDefaultRule(intent.getStringExtra("id") ?: "r-${now}", "debug", now)
         val rule = base.copy(
             name = intent.getStringExtra("name") ?: "测试规则",
-            mode = mode,
-            strictness = strictness,
-            lockoutMin = if (intent.hasExtra("lockout")) intent.getIntExtra("lockout", 30) else base.lockoutMin,
             graceLeaveSec = if (intent.hasExtra("grace")) intent.getIntExtra("grace", 60) else base.graceLeaveSec,
             maxNotDoneCount = if (intent.hasExtra("maxNotDone")) intent.getIntExtra("maxNotDone", 3) else base.maxNotDoneCount,
             checkInIntervalMin = if (intent.hasExtra("interval")) intent.getIntExtra("interval", 15) else base.checkInIntervalMin,

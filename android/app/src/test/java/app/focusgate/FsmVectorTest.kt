@@ -7,7 +7,6 @@ import app.focusgate.core.LeaveEvent
 import app.focusgate.core.RuleRuntime
 import app.focusgate.core.RuntimePhase
 import app.focusgate.core.StartGoalEvent
-import app.focusgate.core.StartTimeEvent
 import app.focusgate.core.TickEvent
 import app.focusgate.core.nextWakeAt
 import app.focusgate.core.phaseOf
@@ -15,7 +14,6 @@ import app.focusgate.core.step
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -92,7 +90,7 @@ class FsmVectorTest {
 
     @Test
     fun 不修改传入的运行态和规则且结果确定() {
-        val rule = ruleOf(JsonObject(mapOf("mode" to JsonPrimitive("goal"))))
+        val rule = ruleOf(null)
         val started = step(
             RuleRuntime(ruleId = rule.id),
             rule,
@@ -104,23 +102,20 @@ class FsmVectorTest {
         step(started.runtime, rule, LeaveEvent(1000), defaultCtx)
         assertEquals(snapshot, started.runtime)
 
-        val timeRule = ruleOf(null)
-        val event = StartTimeEvent(1000, "s1", 15)
-        val a = step(RuleRuntime(ruleId = timeRule.id), timeRule, event, defaultCtx)
-        val b = step(RuleRuntime(ruleId = timeRule.id), timeRule, event, defaultCtx)
+        val event = StartGoalEvent(1000, "s1", "写完周报初稿", 10)
+        val a = step(RuleRuntime(ruleId = rule.id), rule, event, defaultCtx)
+        val b = step(RuleRuntime(ruleId = rule.id), rule, event, defaultCtx)
         assertEquals(a, b)
     }
 
     @Test
     fun phaseOf反映运行态() {
-        val rule = ruleOf(JsonObject(mapOf("mode" to JsonPrimitive("goal"))))
+        val rule = ruleOf(null)
         var rt = RuleRuntime(ruleId = rule.id)
-        assertEquals(RuntimePhase.IDLE, phaseOf(rt, 0))
+        assertEquals(RuntimePhase.IDLE, phaseOf(rt))
         rt = step(rt, rule, StartGoalEvent(0, "s1", "写完周报初稿", 10), defaultCtx).runtime
-        assertEquals(RuntimePhase.GOAL_SESSION, phaseOf(rt, 1000))
+        assertEquals(RuntimePhase.GOAL_SESSION, phaseOf(rt))
         rt = step(rt, rule, TickEvent(600_000), defaultCtx).runtime
-        assertEquals(RuntimePhase.CHECK_IN, phaseOf(rt, 600_000))
-        assertEquals(RuntimePhase.BLOCKED, phaseOf(RuleRuntime("r1", lockedUntil = 5000), 1000))
-        assertEquals(RuntimePhase.IDLE, phaseOf(RuleRuntime("r1", lockedUntil = 5000), 5000))
+        assertEquals(RuntimePhase.CHECK_IN, phaseOf(rt))
     }
 }

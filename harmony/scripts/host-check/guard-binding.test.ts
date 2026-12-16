@@ -10,7 +10,7 @@ async function main() {
   const state = {
     rules: [rule], sessions: [], settings: createDefaultSettings('phone', 0), deviceId: 'phone',
     runtime: { r1: step({ ruleId: rule.id }, rule, {
-      type: 'startTime', at: 1000, sessionId: 'test', durationMin: 5,
+      type: 'startGoal', at: 1000, sessionId: 'test', goalText: '写完周报初稿', intervalMin: 5,
     }, { deviceId: 'phone', tzOffsetMin: 0 }).runtime },
   }
   const binding = createGuardBinding()!
@@ -18,10 +18,17 @@ async function main() {
   // 模拟上次启动留下的直接限制。
   direct.add('chosen-app')
   await enforcer.sync(state)
-  assert.equal(direct.size, 0, '开始计时必须显式解除之前的直接限制')
-  assert.equal(strategies.get('fg_t_test').appRestrictionType, 2)
-  assert.equal(strategies.get('fg_t_test').timeStrategy.type, 1)
+  assert.equal(direct.size, 0, '开始目标会话必须显式解除之前的直接限制')
+  assert.equal(strategies.get('fg_g_test').appRestrictionType, 2)
+  assert.equal(strategies.get('fg_g_test').timeStrategy.type, 1)
   assert.ok(calls.includes('release:chosen-app'))
+  // 旧版本留下的限定时长策略(fg_t_ / fg_u_)不再被需要,同步时一并清理。
+  await binding.addStrategy({
+    name: 'fg_t_legacy', kind: 'startEnd', restriction: 'blocklist', tokens: ['chosen-app'], startTime: '00:10', endTime: '23:59',
+  })
+  await enforcer.sync(state)
+  assert.ok(!strategies.has('fg_t_legacy'), '旧版本的限定时长策略必须被清理')
+  assert.ok(strategies.has('fg_g_test'), '现行的目标策略要保留')
   stopRule(state, 'r1', 10000)
   await enforcer.sync(state)
   assert.equal(strategies.size, 0, '停止必须移除后台策略')

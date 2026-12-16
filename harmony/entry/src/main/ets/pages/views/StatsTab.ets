@@ -13,7 +13,7 @@ import {
   withinDays,
 } from '@focusgate/core'
 import { AppController } from '../../app/AppController'
-import { COLOR_CARD, COLOR_MUTED, COLOR_PRIMARY, Chip, dateTimeText, durationRes, modeRes, sessionStatusRes } from './Common'
+import { COLOR_CARD, COLOR_MUTED, COLOR_PRIMARY, Chip, dateTimeText, durationRes, sessionStatusRes } from './Common'
 
 const RANGE_DAYS: number[] = [1, 7, 30]
 const RECENT_MAX: number = 20
@@ -51,7 +51,6 @@ interface RuleRow {
  * 最近会话的一行
  * id: 会话 ID
  * name: 规则名,已被移除为空串
- * mode: 会话模式
  * status: 结束状态
  * startedAt: 开始时间
  * minutes: 使用分钟数
@@ -60,7 +59,6 @@ interface RuleRow {
 interface RecentRow {
   id: string
   name: string
-  mode: string
   status: string
   startedAt: number
   minutes: number
@@ -73,7 +71,7 @@ export struct StatsTab {
   // 键与 AppController 的 STORAGE_REV 一致,状态变化时重新统计
   @StorageProp('fgRev') @Watch('reload') rev: number = 0
   @State days: number = 7
-  @State totals: Totals = { count: 0, minutes: 0, expired: 0 }
+  @State totals: Totals = { count: 0, minutes: 0 }
   @State bars: BarItem[] = []
   @State ruleRows: RuleRow[] = []
   @State recent: RecentRow[] = []
@@ -140,11 +138,10 @@ export struct StatsTab {
       out.push({
         id: s.id,
         name: name,
-        mode: s.mode,
         status: s.status,
         startedAt: s.startedAt,
         minutes: Math.round(usedMs(s, now) / 60000),
-        goalText: s.goalText ?? '',
+        goalText: s.goalText,
       })
     }
     return out
@@ -218,7 +215,6 @@ export struct StatsTab {
     Row({ space: 8 }) {
       this.statBox($r('app.string.stats_opens'), `${this.totals.count}`)
       this.statBox($r('app.string.stats_total_time'), this.totalTimeText())
-      this.statBox($r('app.string.stats_expired'), `${this.totals.expired}`)
     }
     .width('100%')
   }
@@ -292,7 +288,6 @@ export struct StatsTab {
           .width('100%')
           Row({ space: 8 }) {
             Text(dateTimeText(row.startedAt)).fontSize(12).fontColor(COLOR_MUTED)
-            Text(modeRes(row.mode === 'goal' ? 'goal' : 'time')).fontSize(12).fontColor(COLOR_MUTED)
             Text(sessionStatusRes(row.status)).fontSize(12).fontColor(COLOR_MUTED)
           }
           if (row.goalText.length > 0) {

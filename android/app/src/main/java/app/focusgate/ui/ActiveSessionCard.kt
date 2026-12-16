@@ -26,15 +26,13 @@ import app.focusgate.core.AWAY_CLOSE_GRACE_MS
 import app.focusgate.core.FinishAnswer
 import app.focusgate.core.GuardRule
 import app.focusgate.core.Session
-import app.focusgate.core.SessionMode
 import app.focusgate.core.TargetKind
 import app.focusgate.core.usedMs
 import app.focusgate.engine.CmdResult
 import kotlinx.coroutines.launch
 
 /**
- * 进行中的会话:显示还剩多少时间或当前目标,计划目标会话可以直接标记完成或放弃。
- * 时间控制会话只能看,不能提前改:离开应用或锁屏时计时会自动暂停,用完才拦截。
+ * 进行中的会话:显示当前目标和下一次回头看的时间,可以直接标记完成或放下。
  *
  * rule: 会话所属规则
  * session: 进行中的会话
@@ -71,61 +69,39 @@ fun ActiveSessionCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(rule.name, style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Badge(stringResource(if (session.mode == SessionMode.TIME) R.string.mode_time else R.string.mode_goal))
                     if (away) Badge(stringResource(R.string.session_paused), Tone.WARN) else Badge(stringResource(R.string.session_in_use), Tone.OK)
                 }
             }
         }
 
-        if (session.mode == SessionMode.TIME) {
-            // 离开期间时间暂停,剩余时间停在离开那一刻
-            val deadline = session.deadlineAt ?: now
-            val remaining = deadline - (session.leftAt ?: now)
-            HighlightBox {
-                Text(stringResource(R.string.session_remaining), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(formatCountdown(remaining), style = CountdownTextStyle, fontSize = 40.sp, color = MaterialTheme.colorScheme.onSurface)
-            }
-            val hint = if (closedLeftMs != null) {
-                stringResource(R.string.session_closed_time, rule.name, formatCountdown(closedLeftMs))
-            } else if (away) {
-                stringResource(R.string.session_away_time, rule.name)
-            } else if (rule.lockoutMin > 0) {
-                stringResource(R.string.session_time_hint_lock, formatMinutes(rule.lockoutMin))
-            } else {
-                stringResource(R.string.session_time_hint_nolock)
-            }
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            HighlightBox {
-                Text(stringResource(R.string.session_goal_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(session.goalText.orEmpty(), style = MaterialTheme.typography.titleMedium)
-            }
-            val next = session.nextCheckInAt
-            val status = when {
-                away -> {
-                    val pausedLeft = (next ?: session.leftAt!!) - session.leftAt!!
-                    if (closedLeftMs != null) {
-                        stringResource(R.string.session_closed_goal, rule.name, formatCountdown(pausedLeft), formatCountdown(closedLeftMs))
-                    } else {
-                        stringResource(R.string.session_away_goal, rule.name, formatCountdown(pausedLeft))
-                    }
+        HighlightBox {
+            Text(stringResource(R.string.session_goal_label), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(session.goalText, style = MaterialTheme.typography.titleMedium)
+        }
+        val next = session.nextCheckInAt
+        val status = when {
+            away -> {
+                val pausedLeft = next - session.leftAt!!
+                if (closedLeftMs != null) {
+                    stringResource(R.string.session_closed_goal, rule.name, formatCountdown(pausedLeft), formatCountdown(closedLeftMs))
+                } else {
+                    stringResource(R.string.session_away_goal, rule.name, formatCountdown(pausedLeft))
                 }
-                session.awaitingAnswerSince != null -> stringResource(R.string.session_awaiting)
-                next != null -> stringResource(R.string.session_next_check, formatCountdown(usedMs(session, now)), formatClock(next), formatCountdown(next - now))
-                else -> stringResource(R.string.session_used, formatCountdown(usedMs(session, now)))
             }
-            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                val doneMessage = stringResource(R.string.session_marked_done)
-                val giveUpMessage = stringResource(R.string.session_gave_up)
-                Button(onClick = { finish(FinishAnswer.DONE, doneMessage) }, modifier = Modifier.weight(1f).height(48.dp)) { Text(stringResource(R.string.common_done)) }
-                OutlinedButton(onClick = { finish(FinishAnswer.GIVE_UP, giveUpMessage) }, modifier = Modifier.weight(1f).height(48.dp)) { Text(stringResource(R.string.common_give_up)) }
-            }
+            session.awaitingAnswerSince != null -> stringResource(R.string.session_awaiting)
+            else -> stringResource(R.string.session_next_check, formatCountdown(usedMs(session, now)), formatClock(next), formatCountdown(next - now))
+        }
+        Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            val doneMessage = stringResource(R.string.session_marked_done)
+            val giveUpMessage = stringResource(R.string.session_gave_up)
+            Button(onClick = { finish(FinishAnswer.DONE, doneMessage) }, modifier = Modifier.weight(1f).height(48.dp)) { Text(stringResource(R.string.common_done)) }
+            OutlinedButton(onClick = { finish(FinishAnswer.GIVE_UP, giveUpMessage) }, modifier = Modifier.weight(1f).height(48.dp)) { Text(stringResource(R.string.common_give_up)) }
         }
     }
 }
 
-/** 进行中会话里最醒目的一块(剩余时间 / 目标):浅主色底的圆角区域 */
+/** 进行中会话里最醒目的一块(目标):浅主色底的圆角区域 */
 @Composable
 private fun HighlightBox(content: @Composable ColumnScope.() -> Unit) {
     Surface(

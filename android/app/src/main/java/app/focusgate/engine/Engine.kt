@@ -3,11 +3,8 @@ package app.focusgate.engine
 import app.focusgate.core.AWAY_CLOSE_GRACE_MS
 import app.focusgate.core.AllowEffect
 import app.focusgate.core.AnswerEvent
-import app.focusgate.core.BlockEffect
-import app.focusgate.core.BlockReason
 import app.focusgate.core.CheckInAnswer
 import app.focusgate.core.DAY_MS
-import app.focusgate.core.EmergencyUnlockEvent
 import app.focusgate.core.FinishAnswer
 import app.focusgate.core.FinishEvent
 import app.focusgate.core.FocusJson
@@ -31,13 +28,11 @@ import app.focusgate.core.SessionEndedEffect
 import app.focusgate.core.SessionStatus
 import app.focusgate.core.Settings
 import app.focusgate.core.StartGoalEvent
-import app.focusgate.core.StartTimeEvent
 import app.focusgate.core.SuggestLeaveEffect
 import app.focusgate.core.TargetKind
 import app.focusgate.core.TickEvent
 import app.focusgate.core.allowedCheckInOptions
 import app.focusgate.core.createDefaultSettings
-import app.focusgate.core.emergencyLimitPerDay
 import app.focusgate.core.isActiveRule
 import app.focusgate.core.localDayKey
 import app.focusgate.core.mergeRules
@@ -49,6 +44,7 @@ import app.focusgate.core.step
 import app.focusgate.core.usedMs
 import app.focusgate.data.AppState
 import app.focusgate.data.ExportPayload
+import app.focusgate.data.decodeExportPayload
 import app.focusgate.data.StateStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -80,9 +76,6 @@ private class Work(initial: AppState, val now: Long) {
 
     /** 本次命令结束会话后,是回到桌面而不是重新显示守门页 */
     var goHomeOnEnd = false
-
-    /** 本次操作里已登记过拦截页的规则,避免“刚到期”和“锁定期内打开”各弹一次 */
-    val blockQueued = mutableSetOf<String>()
 
     fun toState() = AppState(rules.toList(), runtime.toMap(), sessions.toList(), settings, deviceId)
 }
@@ -173,7 +166,7 @@ class Engine(
 
     /**
      * 屏幕状态变化。present 为真表示屏幕亮着并且已解锁。
-     * 熄灭或锁屏等同于离开受控应用:时间控制的计时暂停,不会在锁屏期间用完;解锁后回到目标则继续计时。
+     * 熄灭或锁屏等同于离开受控应用:询问计时暂停;解锁后回到目标则继续计时。
      */
     suspend fun onScreen(present: Boolean) {
         serial { w ->
@@ -183,7 +176,7 @@ class Engine(
     }
 
     /**
-     * 按“屏幕是否在用 + 最近的前台应用”同步所有规则的离开 / 返回,并在需要时显示守门页或拦截页。
+     * 按“屏幕是否在用 + 最近的前台应用”同步所有规则的离开 / 返回,并在需要时显示守门页。
      * 离开分两种:屏幕熄灭、锁屏、回到桌面算“收起”,连续超过 [AWAY_CLOSE_GRACE_MS] 没回来会话就结束;
      * 切到别的应用只算后台,会话暂停并一直保留。
      */
@@ -218,17 +211,13 @@ class Engine(
 
         if (matched != null && packageName != null) {
             val res = stepRule(w, matched, OpenEvent(w.now))
-            when (res.effects.lastOrNull()) {
-                is GateEffect -> w.after += { platform.launchGate(matched.id, packageName, null) }
-                is BlockEffect -> if (w.blockQueued.add(matched.id)) {
-                    w.after += { platform.launchBlocked(matched.id, packageName) }
-                }
-                else -> Unit
+            if (res.effects.lastOrNull() is GateEffect) {
+                w.after += { platform.launchGate(matched.id, packageName, false) }
             }
         }
     }
 
-    // ---------------------------------------------------------------- 守门页与拦截页
+    // ---------------------------------------------------------------- 守门页
 
     /**
      * 守门页打开时调用:对规则执行一次 open 事件并告知该怎么处理。
@@ -238,38 +227,14 @@ class Engine(
         val rule = activeRule(w, ruleId) ?: return@serial GateOpenResult.None
         val res = stepRule(w, rule, OpenEvent(w.now))
         when (res.effects.lastOrNull()) {
-            is BlockEffect -> GateOpenResult.Block(res.runtime.lockedUntil ?: w.now)
             is AllowEffect -> GateOpenResult.Allow
             else -> GateOpenResult.Gate(gateInfo(w, rule, packageName))
         }
     }
 
-    /** 拦截页需要的信息 */
-    suspend fun blockedInfo(ruleId: String): BlockedInfo? = serial { w ->
-        val rule = w.rules.firstOrNull { it.id == ruleId && !it.deleted } ?: return@serial null
-        val rt = w.runtime[ruleId]
-        val lockedUntil = rt?.lockedUntil?.takeIf { it > w.now }
-        val today = localDayKey(w.now, clock.tzOffsetMin())
-        val used = if (rt?.emergencyDay == today) rt.emergencyUsed ?: 0 else 0
-        val last = w.sessions.filter { it.ruleId == ruleId }.maxByOrNull { it.endedAt ?: it.startedAt }
-        BlockedInfo(
-            ruleName = rule.name,
-            lockedUntil = lockedUntil,
-            strictness = rule.strictness,
-            emergencyLeft = maxOf(0, emergencyLimitPerDay(rule.strictness) - used),
-            last = last?.let { LastSession(it.mode, it.goalText, it.status, it.startedAt, it.endedAt) },
-        )
-    }
-
     // ---------------------------------------------------------------- 会话命令
 
     /** packageName 是这次实际打开的应用,会话里记下它,统计按应用名展示 */
-    suspend fun startTime(ruleId: String, durationMin: Int, packageName: String? = null): CmdResult =
-        command(ruleId) { w, rule ->
-            val target = androidTargetOf(rule, packageName)
-            stepRule(w, rule, StartTimeEvent(w.now, newId(), durationMin, target?.value, target?.label ?: target?.value))
-        }
-
     suspend fun startGoal(ruleId: String, goalText: String, intervalMin: Int, packageName: String? = null): CmdResult =
         command(ruleId) { w, rule ->
             val target = androidTargetOf(rule, packageName)
@@ -284,12 +249,6 @@ class Engine(
         command(ruleId) { w, rule ->
             w.goHomeOnEnd = leave
             stepRule(w, rule, FinishEvent(w.now, answer))
-        }
-
-    suspend fun emergencyUnlock(ruleId: String, packageName: String? = null): CmdResult =
-        command(ruleId) { w, rule ->
-            val target = androidTargetOf(rule, packageName)
-            stepRule(w, rule, EmergencyUnlockEvent(w.now, newId(), target?.value, target?.label ?: target?.value))
         }
 
     // ---------------------------------------------------------------- 配置命令
@@ -343,7 +302,7 @@ class Engine(
 
     suspend fun importData(json: String): ImportResult = serial { w ->
         val data = try {
-            FocusJson.decodeFromString(ExportPayload.serializer(), json)
+            decodeExportPayload(json)
         } catch (e: SerializationException) {
             return@serial ImportResult.Fail("invalid_json")
         } catch (e: IllegalArgumentException) {
@@ -450,8 +409,7 @@ class Engine(
         val prev = w.runtime[rule.id] ?: RuleRuntime(rule.id)
         val res = step(prev, rule, event, ctx(w))
         val rt = res.runtime
-        val keep = rt.session != null || rt.lockedUntil != null || !rt.emergencyDay.isNullOrEmpty()
-        if (keep) {
+        if (rt.session != null) {
             if (prev != rt) {
                 w.runtime[rule.id] = rt
                 w.dirty = true
@@ -477,20 +435,13 @@ class Engine(
                     w.after += { platform.cancelCheckIn(rule.id) }
                     // 用户在界面里主动结束(回答完成/放弃、主动结束)时,按需回桌面或重新显示守门页
                     if (event is AnswerEvent || event is FinishEvent) {
-                        val status = e.session.status
                         val home = w.goHomeOnEnd
                         w.after += {
                             val pkg = foregroundPackageOf(w.rules, rule)
-                            if (home) platform.goHome() else if (pkg != null) platform.launchGate(rule.id, pkg, status)
+                            if (home) platform.goHome() else if (pkg != null) platform.launchGate(rule.id, pkg, true)
                         }
                     }
                 }
-                is BlockEffect ->
-                    if (e.reason == BlockReason.EXPIRED && w.blockQueued.add(rule.id)) {
-                        w.after += {
-                            foregroundPackageOf(w.rules, rule)?.let { platform.launchBlocked(rule.id, it) }
-                        }
-                    }
                 is PromptCheckInEffect -> w.after += { deliverPrompt(w, rule) }
                 else -> Unit
             }
@@ -524,9 +475,6 @@ class Engine(
         return GateInfo(
             ruleName = rule.name,
             targetLabel = opened?.label ?: opened?.value ?: rule.name,
-            mode = rule.mode,
-            durationOptionsMin = rule.durationOptionsMin,
-            defaultDurationMin = rule.defaultDurationMin,
             checkInOptionsMin = allowedCheckInOptions(rule),
             defaultCheckInMin = rule.checkInIntervalMin,
             goalMinLength = GOAL_MIN_LENGTH,

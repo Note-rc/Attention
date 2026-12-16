@@ -1,19 +1,16 @@
 import { useState } from 'react'
 import { CHECKIN_OPTIONS_MIN } from '@/core/constants'
-import type { GuardRule, GuardTarget, RuleMode, Strictness } from '@/core/types'
+import type { GuardRule, GuardTarget } from '@/core/types'
 import { findTargetOwner, normalizeWebInput, targetKey } from '@/core/webTarget'
 import { send } from '@/engine/messages'
 import type { AppState } from '@/engine/types'
 import { t } from '@/i18n'
-import { modeLabel, strictnessHint, strictnessLabel } from '@/ui/describe'
 import { errorText } from '@/ui/errors'
 import { formatMinutes, formatSeconds } from '@/ui/format'
 import { requestHostAccess } from '@/ui/permissions'
 import { PRESETS } from '@/ui/presets'
 import T from '@/ui/T'
 
-const DURATION_POOL = [1, 5, 10, 15, 20, 30, 45, 60, 90, 120]
-const LOCKOUT_POOL = [0, 5, 10, 15, 30, 60, 120, 240]
 const GRACE_POOL = [0, 15, 30, 60, 120, 300, 600, 1800]
 
 const union = (pool: number[], extra: number[]) => [...new Set([...pool, ...extra])].sort((a, b) => a - b)
@@ -97,18 +94,6 @@ export default function RuleEditor({ initial, isNew, preAdded, state, onClose, o
       ...d,
       targets: d.targets.filter((x) => !(x.kind === target.kind && x.value === target.value && x.pathPrefix === target.pathPrefix)),
     }))
-
-  const toggleDuration = (m: number) => {
-    const has = draft.durationOptionsMin.includes(m)
-    const next = has ? draft.durationOptionsMin.filter((x) => x !== m) : [...draft.durationOptionsMin, m]
-    if (next.length === 0) return
-    const sorted = next.sort((a, b) => a - b)
-    setDraft((d) => ({
-      ...d,
-      durationOptionsMin: sorted,
-      defaultDurationMin: sorted.includes(d.defaultDurationMin) ? d.defaultDurationMin : sorted[sorted.length - 1],
-    }))
-  }
 
   const webHosts = [...new Set(draft.targets.filter((tg) => tg.kind === 'web').map((tg) => tg.value))]
 
@@ -210,92 +195,35 @@ export default function RuleEditor({ initial, isNew, preAdded, state, onClose, o
           )}
         </div>
 
-        <div className="stack-sm">
-          <span className="section-title">{t('editor.mode')}</span>
-          <div className="seg">
-            {(['time', 'goal', 'ask'] as RuleMode[]).map((m) => (
-              <button type="button" key={m} aria-pressed={draft.mode === m} onClick={() => set('mode', m)}>
-                {modeLabel(m)}
-              </button>
-            ))}
+        <div className="stack">
+          <div className="stack-sm">
+            <span className="section-title">{t('editor.intervalCap')}</span>
+            <div className="chips">
+              {union(CHECKIN_OPTIONS_MIN, [draft.checkInIntervalMin]).map((m) => (
+                <button
+                  type="button"
+                  className="chip"
+                  key={m}
+                  aria-pressed={draft.checkInIntervalMin === m}
+                  onClick={() => set('checkInIntervalMin', m)}
+                >
+                  {formatMinutes(m)}
+                </button>
+              ))}
+            </div>
           </div>
-          <span className="small muted">{t(`editor.modeHint.${draft.mode}`)}</span>
+          <label className="field">
+            {t('editor.escalateAfter')}
+            <select value={draft.maxNotDoneCount} onChange={(e) => set('maxNotDoneCount', Number(e.target.value))}>
+              {union([1, 2, 3, 4, 5, 6, 8, 10], [draft.maxNotDoneCount]).map((n) => (
+                <option key={n} value={n}>
+                  {t('fmt.times', { n })}
+                </option>
+              ))}
+            </select>
+            <span className="hint">{t('editor.escalateHint')}</span>
+          </label>
         </div>
-
-        {draft.mode !== 'goal' && (
-          <div className="stack">
-            <div className="stack-sm">
-              <span className="section-title">{t('editor.durations')}</span>
-              <div className="chips">
-                {union(DURATION_POOL, draft.durationOptionsMin).map((m) => (
-                  <button
-                    type="button"
-                    className="chip"
-                    key={m}
-                    aria-pressed={draft.durationOptionsMin.includes(m)}
-                    onClick={() => toggleDuration(m)}
-                  >
-                    {formatMinutes(m)}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="row wrap">
-              <label className="field grow">
-                {t('editor.defaultSel')}
-                <select value={draft.defaultDurationMin} onChange={(e) => set('defaultDurationMin', Number(e.target.value))}>
-                  {draft.durationOptionsMin.map((m) => (
-                    <option key={m} value={m}>
-                      {formatMinutes(m)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field grow">
-                {t('editor.lockAfter')}
-                <select value={draft.lockoutMin} onChange={(e) => set('lockoutMin', Number(e.target.value))}>
-                  {union(LOCKOUT_POOL, [draft.lockoutMin]).map((m) => (
-                    <option key={m} value={m}>
-                      {m === 0 ? t('editor.noLock') : formatMinutes(m)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </div>
-        )}
-
-        {draft.mode !== 'time' && (
-          <div className="stack">
-            <div className="stack-sm">
-              <span className="section-title">{t('editor.intervalCap')}</span>
-              <div className="chips">
-                {union(CHECKIN_OPTIONS_MIN, [draft.checkInIntervalMin]).map((m) => (
-                  <button
-                    type="button"
-                    className="chip"
-                    key={m}
-                    aria-pressed={draft.checkInIntervalMin === m}
-                    onClick={() => set('checkInIntervalMin', m)}
-                  >
-                    {formatMinutes(m)}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <label className="field">
-              {t('editor.escalateAfter')}
-              <select value={draft.maxNotDoneCount} onChange={(e) => set('maxNotDoneCount', Number(e.target.value))}>
-                {union([1, 2, 3, 4, 5, 6, 8, 10], [draft.maxNotDoneCount]).map((n) => (
-                  <option key={n} value={n}>
-                    {t('fmt.times', { n })}
-                  </option>
-                ))}
-              </select>
-              <span className="hint">{t('editor.escalateHint')}</span>
-            </label>
-          </div>
-        )}
 
         <div className="row wrap">
           <label className="field grow">
@@ -309,18 +237,6 @@ export default function RuleEditor({ initial, isNew, preAdded, state, onClose, o
             </select>
             <span className="hint">{t('editor.keepHint')}</span>
           </label>
-        </div>
-
-        <div className="stack-sm">
-          <span className="section-title">{t('editor.bypass')}</span>
-          <div className="seg">
-            {(['none', 'friction', 'relaxed'] as Strictness[]).map((s) => (
-              <button type="button" key={s} aria-pressed={draft.strictness === s} onClick={() => set('strictness', s)}>
-                {strictnessLabel(s)}
-              </button>
-            ))}
-          </div>
-          <span className="small muted">{strictnessHint(draft.strictness)}</span>
         </div>
 
         {error && <div className="banner banner-danger">{error}</div>}
