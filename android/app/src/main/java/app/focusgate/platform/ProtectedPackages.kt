@@ -8,13 +8,40 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
+import app.focusgate.log.Logger
+import app.focusgate.log.NoopLogger
+import app.focusgate.log.i
+
+/**
+ * 声明了桌面入口(HOME)的一个 Activity。
+ *
+ * packageName: 所在应用的包名
+ * activityName: Activity 的类名
+ * priority: 在 HOME 意图过滤器里声明的优先级,真正的桌面是 0,系统的“备用桌面”是很低的负数
+ */
+data class HomeCandidate(val packageName: String, val activityName: String, val priority: Int)
+
+/**
+ * 从所有声明了 HOME 入口的 Activity 里挑出真正的桌面包名。
+ *
+ * 每个 Android 的系统设置里都带一个 FallbackHome:它只在开机、真桌面还没就绪时临时占位,优先级是 -1000,
+ * 却同样会出现在 HOME 查询结果里。如果把它当桌面,用户从目标应用切去“设置”就会被误判成“回到桌面”,
+ * 停留满 3 分钟会话就被结束;而按设计,切到设置、拨号这类受保护的应用只算后台,不会结束会话。
+ *
+ * candidates: HOME 查询返回的全部 Activity
+ */
+fun pickRealHomes(candidates: List<HomeCandidate>): Set<String> =
+    candidates.filter { it.priority >= 0 && !it.activityName.endsWith("FallbackHome") }.map { it.packageName }.toSet()
 
 /**
  * 受保护的应用:桌面、系统设置、拨号、系统界面、输入法和本应用。
  * 它们不能被加入守门列表(否则可能把自己锁在外面,比如关不掉无障碍服务),
  * 也不会触发守门;但切到它们意味着“离开”目标应用。
+ *
+ * context: 应用上下文
+ * log: 日志出口,桌面名单变化时记一行,方便核对各家系统的桌面识别是否正确
  */
-class ProtectedPackages(private val context: Context) {
+class ProtectedPackages(private val context: Context, private val log: Logger = NoopLogger) {
     @Volatile
     private var cached: Set<String> = emptySet()
 
@@ -111,12 +138,22 @@ class ProtectedPackages(private val context: Context) {
             // 查询失败时保留已有的固定名单
             emptySet()
         }
-        val homes = query(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
-        set += homes
+        val homeCandidates = try {
+            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_ALL)
+                .map { HomeCandidate(it.activityInfo.packageName, it.activityInfo.name, it.priority) }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        // 所有声明了 HOME 入口的应用都受保护(包括设置里的备用桌面),但只有真桌面才算“回到桌面”
+        set += homeCandidates.map { it.packageName }
         set += query(Intent(Intent.ACTION_DIAL))
         set += inputMethodPackages()
         // 查询失败时沿用上一次的桌面名单,避免一次异常让“回桌面”被误判成后台
-        homeCached = homes.ifEmpty { homeCached }
+        val previous = homeCached
+        homeCached = pickRealHomes(homeCandidates).ifEmpty { previous }
+        if (homeCached != previous) {
+            log.i("protected", "桌面包名=$homeCached 全部HOME声明者=${homeCandidates.joinToString { "${it.packageName}/${it.activityName.substringAfterLast('.')}(p=${it.priority})" }}")
+        }
         return set
     }
 

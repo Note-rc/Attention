@@ -12,7 +12,6 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -24,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import app.focusgate.R
 import app.focusgate.Graph
+import app.focusgate.log.w
 import app.focusgate.Str
 import app.focusgate.core.CheckInAnswer
 import app.focusgate.core.FinishAnswer
@@ -229,7 +229,7 @@ class OverlayController(
                             .putExtra(GateActivity.EXTRA_PACKAGE, request.packageName)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
                     } catch (e: Exception) {
-                        Log.w("FocusGate", "打开守门页面失败", e)
+                        Graph.log.w("overlay", "打开守门页面失败", e)
                     }
                 },
             ),
@@ -238,7 +238,7 @@ class OverlayController(
             wm.addView(view, cardParams())
             guardView = view
         } catch (e: Exception) {
-            Log.w("FocusGate", "显示守门兜底浮层失败", e)
+            Graph.log.w("overlay", "显示守门兜底浮层失败", e)
         }
     }
 

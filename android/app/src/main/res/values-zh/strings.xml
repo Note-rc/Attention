@@ -130,6 +130,13 @@
     <string name="settings_read_failed">读取文件失败</string>
     <string name="settings_write_failed">无法写入</string>
     <string name="settings_imported">已导入 %1$d 条规则、%2$d 条记录</string>
+    <string name="settings_log_title">诊断日志</string>
+    <string name="settings_log_body">记录前台是哪个应用、亮屏熄屏,以及每次会话为什么结束,用来排查问题。只保存在本机,不包含你写的目标内容;需要反馈问题时可以导出成文件。当前大小:%1$s。</string>
+    <string name="settings_log_export">导出日志</string>
+    <string name="settings_log_clear">清空日志</string>
+    <string name="settings_log_exported">日志已导出</string>
+    <string name="settings_log_export_failed">导出日志失败</string>
+    <string name="settings_log_cleared">日志已清空</string>
     <string name="settings_limits_title">它的边界</string>
     <string name="settings_limits_body">· 这是帮你收拢注意力的小工具,不是家长控制:在系统设置里关掉无障碍服务、强行停止或卸载本应用,提醒就会失效。决定权始终在你。\n· 回头看依赖准点唤醒,各厂商的省电策略可能让它晚几秒到几十秒。\n· 只在你从桌面或其他应用切到目标应用时停一下;已经停留在目标应用里时不会重复打断。</string>
     <string name="perm_title">权限与保活</string>

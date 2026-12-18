@@ -130,6 +130,13 @@
     <string name="settings_read_failed">Could not read the file</string>
     <string name="settings_write_failed">Could not write the file</string>
     <string name="settings_imported">Imported %1$d rules and %2$d records</string>
+    <string name="settings_log_title">Diagnostic log</string>
+    <string name="settings_log_body">Records which app was in front, screen on/off, and why each session ended, to help track down problems. It stays on this device and never includes your goal text; export it to a file when you want to share it. Current size: %1$s.</string>
+    <string name="settings_log_export">Export log</string>
+    <string name="settings_log_clear">Clear log</string>
+    <string name="settings_log_exported">Log exported</string>
+    <string name="settings_log_export_failed">Could not export the log</string>
+    <string name="settings_log_cleared">Log cleared</string>
     <string name="settings_limits_title">Its limits</string>
     <string name="settings_limits_body">· This is a small tool for gathering your attention, not parental control: turning off the accessibility service, force-stopping or uninstalling the app turns it off. The decision is always yours.\n· Check-ins rely on timely wake-ups; battery savers on some phones may delay them by seconds to tens of seconds.\n· It only pauses you when you switch to a chosen app from the home screen or another app; it will not interrupt you again while you stay in it.</string>
     <string name="perm_title">Permissions and keep-alive</string>

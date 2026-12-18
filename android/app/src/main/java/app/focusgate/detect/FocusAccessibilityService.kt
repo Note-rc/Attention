@@ -6,6 +6,9 @@ import android.content.res.Configuration
 import android.view.accessibility.AccessibilityEvent
 import app.focusgate.Graph
 import app.focusgate.engine.AppClock
+import app.focusgate.log.LogLevel
+import app.focusgate.log.i
+import app.focusgate.log.w
 import app.focusgate.overlay.OverlayController
 import app.focusgate.service.KeepAliveService
 import app.focusgate.ui.MainActivity
@@ -21,6 +24,7 @@ class FocusAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        Graph.log.i(TAG, "无障碍服务已连接")
         AccessibilityForegroundDetector.setAvailable(true)
         overlay = OverlayController(this, Graph.engine, AppClock, Graph.protectedPackages, Graph.scope).also { it.start() }
         KeepAliveService.start(this)
@@ -33,11 +37,21 @@ class FocusAccessibilityService : AccessibilityService() {
         if (pkg == packageName && cls == GateActivity::class.java.name) {
             overlay?.clearGuardFallback()
         }
-        if (isTransient(pkg, cls)) return
+        val transient = isTransient(pkg, cls)
+        // 每个窗口事件都留痕,被当作临时窗口忽略的也记(DEBUG):排查“明明没离开却被判成收起”时,
+        // 要看的就是前台判定依据的这串原始事件和它们的先后顺序
+        Graph.log.log(
+            if (transient) LogLevel.DEBUG else LogLevel.INFO,
+            TAG,
+            "window pkg=$pkg cls=${cls ?: "-"} ${if (transient) "忽略(临时窗口)" else "前台"}",
+        )
+        if (transient) return
         AccessibilityForegroundDetector.emit(ForegroundEvent(pkg, cls, AppClock.now()))
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        Graph.log.w(TAG, "onInterrupt 无障碍服务被系统中断")
+    }
 
     fun watchGuardLaunch(ruleId: String, packageName: String) {
         overlay?.watchGuardLaunch(ruleId, packageName)
@@ -60,6 +74,7 @@ class FocusAccessibilityService : AccessibilityService() {
     }
 
     private fun teardown() {
+        Graph.log.w(TAG, "无障碍服务断开(解绑或销毁),断开期间收不到任何前台变化")
         if (instance === this) instance = null
         AccessibilityForegroundDetector.setAvailable(false)
         overlay?.stop()
@@ -83,6 +98,9 @@ class FocusAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        /** 日志模块标记 */
+        private const val TAG = "a11y"
+
         /** 当前已连接的服务实例,用于执行全局动作(回到桌面) */
         @Volatile
         var instance: FocusAccessibilityService? = null

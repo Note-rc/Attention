@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
+import app.focusgate.log.Logger
+import app.focusgate.log.NoopLogger
+import app.focusgate.log.i
 
 /**
  * 屏幕状态监视:判断用户是否正在使用设备(屏幕亮着并且已解锁)。
@@ -19,7 +22,7 @@ import androidx.core.content.ContextCompat
  * 声明成 not exported 会被系统直接丢弃,表现为解锁后永远收不到。这几个是受保护的广播,
  * 只有系统组件才能发送,其他应用没办法伪造,所以 exported 是安全的。
  */
-class ScreenStateMonitor(private val context: Context) {
+class ScreenStateMonitor(private val context: Context, private val log: Logger = NoopLogger) {
     private val power = context.getSystemService(PowerManager::class.java)
     private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private var receiver: BroadcastReceiver? = null
@@ -33,10 +36,20 @@ class ScreenStateMonitor(private val context: Context) {
         val r = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
-                    Intent.ACTION_SCREEN_OFF -> onChange(false)
+                    Intent.ACTION_SCREEN_OFF -> {
+                        log.i("screen", "广播 SCREEN_OFF")
+                        onChange(false)
+                    }
                     // 亮屏时如果还停在锁屏界面,要等 USER_PRESENT 才算回来
-                    Intent.ACTION_SCREEN_ON -> onChange(!keyguard.isKeyguardLocked)
-                    Intent.ACTION_USER_PRESENT -> onChange(true)
+                    Intent.ACTION_SCREEN_ON -> {
+                        val locked = keyguard.isKeyguardLocked
+                        log.i("screen", "广播 SCREEN_ON keyguardLocked=$locked")
+                        onChange(!locked)
+                    }
+                    Intent.ACTION_USER_PRESENT -> {
+                        log.i("screen", "广播 USER_PRESENT")
+                        onChange(true)
+                    }
                 }
             }
         }

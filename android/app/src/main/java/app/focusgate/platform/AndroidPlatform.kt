@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
 import androidx.core.content.ContextCompat
 import app.focusgate.Graph
 import app.focusgate.BuildConfig
@@ -17,10 +16,15 @@ import app.focusgate.detect.AccessibilityForegroundDetector
 import app.focusgate.detect.FocusAccessibilityService
 import app.focusgate.engine.AppClock
 import app.focusgate.engine.Platform
+import app.focusgate.log.Logger
+import app.focusgate.log.NoopLogger
+import app.focusgate.log.i
+import app.focusgate.log.w
 import app.focusgate.ui.GateActivity
 import kotlinx.coroutines.launch
 
-private const val TAG = "FocusGate"
+/** 日志模块标记 */
+private const val TAG = "platform"
 
 /** 同一个页面在这么短的时间内不重复拉起,目标应用连续发出的窗口事件会触发多次 open */
 private const val RELAUNCH_GUARD_MS = 1500L
@@ -28,14 +32,19 @@ private const val RELAUNCH_GUARD_MS = 1500L
 /**
  * 引擎的 Android 实现:唤醒、守门页、回桌面、通知。
  * 引擎在后台线程调用这里,所有界面操作都切到主线程。
+ *
+ * app: 应用
+ * protectedPackages: 受保护应用名单
+ * log: 日志出口
  */
 class AndroidPlatform(
     private val app: Application,
     private val protectedPackages: ProtectedPackages,
+    private val log: Logger = NoopLogger,
 ) : Platform {
     private val main = Handler(Looper.getMainLooper())
     private val lastLaunch = HashMap<String, Long>()
-    private val wake = WakeScheduler(app, AppClock) { Graph.scope.launch { Graph.engine.tick() } }
+    private val wake = WakeScheduler(app, AppClock, log) { Graph.scope.launch { Graph.engine.tick() } }
 
     val wakeScheduler: WakeScheduler get() = wake
 
@@ -43,7 +52,11 @@ class AndroidPlatform(
 
     override fun launchGate(ruleId: String, packageName: String, ended: Boolean) {
         // 用户主动结束会话后要立刻重新显示,不受防抖限制
-        if (!ended && !allowLaunch("gate:$ruleId", GateActivity.visibleRuleId == ruleId)) return
+        if (!ended && !allowLaunch("gate:$ruleId", GateActivity.visibleRuleId == ruleId)) {
+            log.i(TAG, "launchGate 跳过(守门页已在显示或 ${RELAUNCH_GUARD_MS}ms 内重复) rule=${ruleId.take(6)} pkg=$packageName")
+            return
+        }
+        log.i(TAG, "launchGate rule=${ruleId.take(6)} pkg=$packageName ended=$ended")
         val intent = Intent(app, GateActivity::class.java)
             .putExtra(GateActivity.EXTRA_RULE_ID, ruleId)
             .putExtra(GateActivity.EXTRA_PACKAGE, packageName)
@@ -52,6 +65,7 @@ class AndroidPlatform(
     }
 
     override fun goHome() {
+        log.i(TAG, "goHome")
         main.post {
             if (!FocusAccessibilityService.goHome()) {
                 startTask(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
@@ -60,7 +74,11 @@ class AndroidPlatform(
     }
 
     override fun notifyCheckIn(ruleId: String, ruleName: String, goalText: String?) {
-        if (!canPostNotifications()) return
+        if (!canPostNotifications()) {
+            log.w(TAG, "notifyCheckIn 没有通知权限,询问通知未发出 rule=${ruleId.take(6)}")
+            return
+        }
+        log.i(TAG, "notifyCheckIn 已发出 rule=${ruleId.take(6)}")
         val open = packageOfRule(ruleId)?.let { app.packageManager.getLaunchIntentForPackage(it) }?.let {
             PendingIntent.getActivity(app, Notifications.notificationId(ruleId), it, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         }
@@ -103,7 +121,7 @@ class AndroidPlatform(
         // 调试版可以模拟系统静默拒绝后台启动,验证覆盖窗口兜底。正式版始终尝试启动。
         val suppressed = BuildConfig.DEBUG && app.getSharedPreferences("debug", 0)
             .getBoolean("suppressGuardActivities", false)
-        if (!suppressed) startTask(intent)
+        if (suppressed) log.i(TAG, "守门页启动被调试开关抑制") else startTask(intent)
         main.post {
             FocusAccessibilityService.instance?.watchGuardLaunch(ruleId, packageName)
         }
@@ -116,7 +134,7 @@ class AndroidPlatform(
             try {
                 app.startActivity(intent)
             } catch (e: Exception) {
-                Log.w(TAG, "启动页面失败: ${intent.component?.shortClassName}", e)
+                log.w(TAG, "启动页面失败: ${intent.component?.shortClassName}", e)
             }
         }
     }

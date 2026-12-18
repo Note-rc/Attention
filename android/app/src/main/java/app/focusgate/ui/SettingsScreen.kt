@@ -16,7 +16,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,8 +43,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
+/** 字节数的简短写法:B / KB / MB */
+private fun formatBytes(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
+}
+
 /**
- * 设置页:通知开关、数据导入导出、权限与保活指引。
+ * 设置页:通知开关、数据导入导出、诊断日志、权限与保活指引。
  *
  * state: 当前全部状态
  * permissions: 权限状态
@@ -82,6 +95,24 @@ fun SettingsScreen(
                 }
             }.isSuccess
             notify(Str.get(if (ok) R.string.settings_exported else R.string.settings_export_failed))
+        }
+    }
+
+    // 诊断日志的大小:进入页面、导出或清空后刷新
+    var logSizeTick by remember { mutableIntStateOf(0) }
+    var logBytes by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(logSizeTick) { logBytes = withContext(Dispatchers.IO) { Graph.log.sizeBytes() } }
+
+    val logExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val ok = runCatching {
+                withContext(Dispatchers.IO) {
+                    val out = context.contentResolver.openOutputStream(uri) ?: error(Str.get(R.string.settings_write_failed))
+                    out.use { Graph.log.exportTo(it) }
+                }
+            }.isSuccess
+            notify(Str.get(if (ok) R.string.settings_log_exported else R.string.settings_log_export_failed))
         }
     }
 
@@ -153,6 +184,28 @@ fun SettingsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = { exporter.launch("attention-${LocalDate.now()}.json") }) { Text(stringResource(R.string.settings_export)) }
                 OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(stringResource(R.string.settings_import)) }
+            }
+        }
+
+        Panel {
+            Text(stringResource(R.string.settings_log_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.settings_log_body, formatBytes(logBytes)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = { logExporter.launch("attention-log-${LocalDate.now()}.txt") }) { Text(stringResource(R.string.settings_log_export)) }
+                val clearedText = stringResource(R.string.settings_log_cleared)
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { Graph.log.clear() }
+                            logSizeTick++
+                            notify(clearedText)
+                        }
+                    },
+                ) { Text(stringResource(R.string.settings_log_clear)) }
             }
         }
 

@@ -46,6 +46,12 @@ import app.focusgate.data.AppState
 import app.focusgate.data.ExportPayload
 import app.focusgate.data.decodeExportPayload
 import app.focusgate.data.StateStore
+import app.focusgate.log.LogLevel
+import app.focusgate.log.Logger
+import app.focusgate.log.NoopLogger
+import app.focusgate.log.formatLogClock
+import app.focusgate.log.i
+import app.focusgate.log.w
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,8 +68,18 @@ private const val HISTORY_DAYS = 90
 private const val HISTORY_MAX = 3000
 private const val MIN_WAKE_DELAY_MS = 1000L
 
-/** 一次串行操作的工作区:对状态的修改先发生在这里的副本上,提交时一次性落盘并发布 */
-private class Work(initial: AppState, val now: Long) {
+/** 引擎日志的模块标记 */
+private const val TAG = "engine"
+
+/**
+ * 一次串行操作的工作区:对状态的修改先发生在这里的副本上,提交时一次性落盘并发布。
+ *
+ * initial: 操作开始时的完整状态
+ * now: 本次操作使用的时刻
+ * cause: 触发本次操作的入口(tick / start / foreground / screen / command),只用于日志:
+ *   区分一个会话是被准点的唤醒结算掉的,还是用户回来时才补算结束的
+ */
+private class Work(initial: AppState, val now: Long, val cause: String) {
     var rules: MutableList<GuardRule> = initial.rules.toMutableList()
     val runtime: MutableMap<String, RuleRuntime> = initial.runtime.toMutableMap()
     var sessions: MutableList<Session> = initial.sessions.toMutableList()
@@ -91,6 +107,7 @@ private class Work(initial: AppState, val now: Long) {
  * newId: 生成唯一标识
  * io: 执行存储读写的调度器
  * onError: 副作用执行失败时的回调,副作用失败不影响状态
+ * log: 日志出口,记录离开 / 返回 / 会话结束原因 / 唤醒等排查问题需要的轨迹,默认不记录
  */
 class Engine(
     private val store: StateStore,
@@ -99,6 +116,7 @@ class Engine(
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onError: (Throwable) -> Unit = {},
+    private val log: Logger = NoopLogger,
 ) {
     private val mutex = Mutex()
     private var cache: AppState? = null
@@ -126,12 +144,23 @@ class Engine(
 
     /** 启动或唤醒时调用:加载状态,结算到期事件并重设唤醒 */
     suspend fun start() {
-        serial { }
+        serial("start") { w ->
+            val active = w.runtime.values.mapNotNull { it.session }.joinToString("; ") { s ->
+                "${w.rules.firstOrNull { it.id == s.ruleId }?.let(::ruleLabel) ?: s.ruleId.take(6)} ${sessionBrief(s)}"
+            }
+            log.i(TAG, "start rules=${w.rules.size} sessions=${w.sessions.size} active=[${active.ifEmpty { "无" }}]")
+        }
     }
 
-    /** 定时唤醒:serial 的前置结算已经处理了所有到期事件 */
+    /**
+     * 定时唤醒:serial 的前置结算已经处理了所有到期事件。
+     * 日志记下预定的唤醒时刻和实际迟到多久,用来判断系统有没有准点叫醒进程
+     */
     suspend fun tick() {
-        serial { }
+        serial("tick") { w ->
+            val due = lastWake
+            log.i(TAG, "tick wake=${clockOf(due)} lateBy=${due?.let { (w.now - it) / 1000 }?.toString() ?: "-"}s")
+        }
     }
 
     /** 清空所有数据(仅调试用) */
@@ -158,7 +187,7 @@ class Engine(
      * packageName 是已经过滤掉临时窗口的前台包名,受保护的应用(桌面、设置、本应用)也要传入,它们意味着“离开”。
      */
     suspend fun onForeground(packageName: String) {
-        serial { w ->
+        serial("foreground") { w ->
             lastForeground = packageName
             syncPresence(w)
         }
@@ -169,7 +198,7 @@ class Engine(
      * 熄灭或锁屏等同于离开受控应用:询问计时暂停;解锁后回到目标则继续计时。
      */
     suspend fun onScreen(present: Boolean) {
-        serial { w ->
+        serial("screen") { w ->
             screenPresent = present
             syncPresence(w)
         }
@@ -194,6 +223,15 @@ class Engine(
             latest == null -> null
             else -> platform.isHome(latest)
         }
+        // 每次前台 / 屏幕变化记一行判定依据:前台是谁、屏幕亮不亮、是否算“收起”,事后能还原每一次离开是怎么被判定的
+        val hasSession = w.runtime.values.any { it.session != null }
+        log.log(
+            if (hasSession || matched != null) LogLevel.INFO else LogLevel.DEBUG,
+            TAG,
+            "presence fg=${latest ?: "-"} screen=${if (screenPresent) "on" else "off"} " +
+                "home=${latest?.let { platform.isHome(it) } ?: "-"} protected=${latest?.let { platform.isProtected(it) } ?: "-"} " +
+                "matched=${matched?.let(::ruleLabel) ?: "-"} closed=${closed ?: "未知"}",
+        )
 
         for (rule in w.rules.toList()) {
             val s = w.runtime[rule.id]?.session
@@ -212,6 +250,7 @@ class Engine(
         if (matched != null && packageName != null) {
             val res = stepRule(w, matched, OpenEvent(w.now))
             if (res.effects.lastOrNull() is GateEffect) {
+                log.i(TAG, "gate 请求显示守门页 rule=${ruleLabel(matched)} pkg=$packageName")
                 w.after += { platform.launchGate(matched.id, packageName, false) }
             }
         }
@@ -224,12 +263,19 @@ class Engine(
      * packageName 是这次实际打开的应用,一条规则管多个应用时用它显示正确的应用名
      */
     suspend fun gateOpen(ruleId: String, packageName: String? = null): GateOpenResult = serial { w ->
-        val rule = activeRule(w, ruleId) ?: return@serial GateOpenResult.None
+        val rule = activeRule(w, ruleId)
+        if (rule == null) {
+            log.w(TAG, "gateOpen 规则不存在或已停用 rule=${ruleId.take(6)}")
+            return@serial GateOpenResult.None
+        }
         val res = stepRule(w, rule, OpenEvent(w.now))
-        when (res.effects.lastOrNull()) {
+        val result = when (res.effects.lastOrNull()) {
             is AllowEffect -> GateOpenResult.Allow
             else -> GateOpenResult.Gate(gateInfo(w, rule, packageName))
         }
+        // Allow 表示守门页打开时会话已经存在(比如拉起期间有别的路径开始了会话),页面会直接关闭
+        log.i(TAG, "gateOpen rule=${ruleLabel(rule)} pkg=${packageName ?: "-"} -> ${if (result is GateOpenResult.Gate) "显示守门页" else "放行"}")
+        result
     }
 
     // ---------------------------------------------------------------- 会话命令
@@ -267,7 +313,10 @@ class Engine(
                 } else {
                     w.rules.add(saved)
                 }
-                if (!unchanged) w.dirty = true
+                if (!unchanged) {
+                    w.dirty = true
+                    log.i(TAG, "saveRule ${if (current == null) "新增" else "修改"} ${ruleLabel(saved)} targets=${saved.targets.size}")
+                }
                 // 修改立即生效:规则被停用或删除时,结束它的进行中会话并撤销拦截
                 reconcileRuntime(w)
                 SaveRuleResult.Ok(saved)
@@ -320,10 +369,10 @@ class Engine(
 
     // ---------------------------------------------------------------- 内部:串行执行
 
-    private suspend fun <T> serial(fn: (Work) -> T): T = mutex.withLock {
+    private suspend fun <T> serial(cause: String = "command", fn: (Work) -> T): T = mutex.withLock {
         withContext(io) {
             val now = clock.now()
-            val w = Work(load(now), now)
+            val w = Work(load(now), now, cause)
             if (needsInitialSave) w.dirty = true
             settleAll(w)
             val result = fn(w)
@@ -379,6 +428,7 @@ class Engine(
             if (rule != null && isActiveRule(rule)) continue
             val s = w.runtime[ruleId]?.session
             if (s != null && s.status == SessionStatus.ACTIVE) {
+                log.i(TAG, "session END reason=rule_disabled rule=${rule?.let(::ruleLabel) ?: ruleId.take(6)} sid=${s.id.take(6)} (规则被停用、删除或不存在)")
                 w.sessions.add(
                     s.copy(
                         awaitingAnswerSince = null,
@@ -418,6 +468,7 @@ class Engine(
             w.runtime.remove(rule.id)
             w.dirty = true
         }
+        logStep(w, rule, event, prev, res)
         queueEffects(w, rule, event, res.effects)
         return res
     }
@@ -458,6 +509,12 @@ class Engine(
     /** 目标询问:前台就是目标且浮层可用时由浮层显示(界面自己监听状态),否则发通知兜底 */
     private fun deliverPrompt(w: Work, rule: GuardRule) {
         val visible = foregroundPackageOf(w.rules, rule) != null && platform.overlayAvailable()
+        val via = when {
+            visible -> "浮层"
+            w.settings.notificationsEnabled -> "通知"
+            else -> "无(不在前台且通知已关闭)"
+        }
+        log.i(TAG, "prompt 目标询问 rule=${ruleLabel(rule)} via=$via fg=${_foreground.value ?: "-"} overlayAvailable=${platform.overlayAvailable()}")
         if (!visible && w.settings.notificationsEnabled) {
             val goal = w.runtime[rule.id]?.session?.goalText
             platform.notifyCheckIn(rule.id, rule.name, goal)
@@ -514,6 +571,7 @@ class Engine(
 
         val wake = computeWake(w)
         if (!wakeKnown || wake != lastWake) {
+            log.i(TAG, if (wake == null) "wake 取消(没有需要唤醒的会话)" else "wake 预约 at=${clockOf(wake)} in=${(wake - w.now) / 1000}s")
             platform.scheduleWake(wake)
             lastWake = wake
             wakeKnown = true
@@ -526,5 +584,87 @@ class Engine(
                 onError(e)
             }
         }
+    }
+
+    // ---------------------------------------------------------------- 内部:日志
+
+    private fun clockOf(at: Long?): String = formatLogClock(at, clock.tzOffsetMin())
+
+    /** 规则在日志里的写法:名称 + ID 前 6 位。只记规则名,不记用户输入的目标文本 */
+    private fun ruleLabel(rule: GuardRule): String = "${rule.name}(${rule.id.take(6)})"
+
+    /** 会话的关键时间点:离开、收起、下次询问、累计离开时长,一眼能看出计时处于什么状态 */
+    private fun sessionBrief(s: Session?): String =
+        if (s == null) {
+            "无进行中会话"
+        } else {
+            "sid=${s.id.take(6)} left=${clockOf(s.leftAt)} closed=${clockOf(s.closedAt)} next=${clockOf(s.nextCheckInAt)} away=${(s.awayMs ?: 0L) / 1000}s"
+        }
+
+    private fun describeEvent(event: FsmEvent): String = when (event) {
+        is TickEvent -> "tick"
+        is OpenEvent -> "open"
+        is StartGoalEvent -> "startGoal interval=${event.intervalMin}m app=${event.targetValue ?: "-"}"
+        is AnswerEvent -> "answer=${event.answer}"
+        is FinishEvent -> "finish=${event.answer}"
+        is LeaveEvent -> "leave closed=${event.closed}"
+        is ReturnEvent -> "return"
+    }
+
+    private fun describeEffect(effect: FsmEffect): String = when (effect) {
+        is GateEffect -> "gate"
+        is AllowEffect -> "allow"
+        is PromptCheckInEffect -> "promptCheckIn"
+        is SuggestLeaveEffect -> "suggestLeave"
+        is SessionEndedEffect -> "sessionEnded"
+        is RejectedEffect -> "rejected(${effect.reason.code})"
+    }
+
+    /**
+     * 记录状态机的一步。会话结束单独成行并带上原因;没有任何变化的定时结算不记,避免刷屏。
+     * 没变化的重复 open(用户在目标里反复收到窗口事件)只记 DEBUG。
+     */
+    private fun logStep(w: Work, rule: GuardRule, event: FsmEvent, prev: RuleRuntime, res: FsmResult) {
+        val label = ruleLabel(rule)
+        for (e in res.effects) {
+            if (e is SessionEndedEffect) logSessionEnd(w, label, event, prev.session, e.session)
+        }
+        val others = res.effects.filter { it !is SessionEndedEffect }
+        if (event is TickEvent && others.isEmpty()) return
+
+        val level = when {
+            others.any { it is RejectedEffect } -> LogLevel.WARN
+            prev != res.runtime || others.any { it !is AllowEffect } -> LogLevel.INFO
+            else -> LogLevel.DEBUG
+        }
+        val effects = if (others.isEmpty()) "" else " -> " + others.joinToString(",") { describeEffect(it) }
+        log.log(level, TAG, "$label ${describeEvent(event)}$effects | ${sessionBrief(res.runtime.session)}")
+    }
+
+    /**
+     * 会话结束的原因:answer / finish 是用户在界面里主动结束;其余都是时间推进把它结算掉,
+     * 也就是“收起”连续满 3 分钟。timeout 时一并记下收起了多久、比应有的结束时刻晚了多久、由哪个入口结算:
+     * by=tick 且 lateBy 很小,是唤醒准点结束的;by=foreground / screen 且 lateBy 很大,
+     * 说明唤醒没有准点(进程被冻结或闹钟被延迟),是用户回来产生新事件时才补算结束的。
+     */
+    private fun logSessionEnd(w: Work, label: String, event: FsmEvent, before: Session?, ended: Session) {
+        val reason = when (event) {
+            is AnswerEvent -> "answer:${event.answer}"
+            is FinishEvent -> "finish:${event.answer}"
+            else -> "timeout"
+        }
+        val timing = if (reason == "timeout" && before != null) {
+            val closedAt = before.closedAt
+            val due = closedAt?.plus(AWAY_CLOSE_GRACE_MS)
+            " left=${clockOf(before.leftAt)} closed=${clockOf(closedAt)} " +
+                "closedFor=${closedAt?.let { (w.now - it) / 1000 } ?: "-"}s lateBy=${due?.let { (w.now - it) / 1000 } ?: "-"}s by=${w.cause}"
+        } else {
+            ""
+        }
+        log.i(
+            TAG,
+            "session END reason=$reason rule=$label sid=${ended.id.take(6)} started=${clockOf(ended.startedAt)} " +
+                "ended=${clockOf(ended.endedAt)} used=${usedMs(ended, w.now) / 1000}s$timing",
+        )
     }
 }
