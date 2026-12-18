@@ -47,19 +47,28 @@ declare module '@kit.AbilityKit' {
   }
   export class ExtensionAbility {}
   export namespace AbilityConstant {
-    interface LaunchParam {}
+    // launchReason / lastExitReason 是枚举,这里只关心数值
+    interface LaunchParam {
+      launchReason: number
+      lastExitReason: number
+    }
   }
   export class UIAbility {
     context: common.UIAbilityContext
     onCreate(want: Want, p: AbilityConstant.LaunchParam): void
     onNewWant(want: Want, p: AbilityConstant.LaunchParam): void
     onWindowStageCreate(ws: unknown): void
+    onForeground(): void
+    onBackground(): void
+    onDestroy(): void | Promise<void>
   }
 }
 
 declare module '@kit.PerformanceAnalysisKit' {
   export namespace hilog {
+    function debug(domain: number, tag: string, fmt: string, ...args: unknown[]): void
     function info(domain: number, tag: string, fmt: string, ...args: unknown[]): void
+    function warn(domain: number, tag: string, fmt: string, ...args: unknown[]): void
     function error(domain: number, tag: string, fmt: string, ...args: unknown[]): void
   }
 }
@@ -111,6 +120,11 @@ declare module '@kit.BasicServicesKit' {
   export interface BusinessError extends Error {
     code: number
   }
+  // 设备信息,只覆盖日志启动标记用到的字段
+  export namespace deviceInfo {
+    const productModel: string
+    const osFullName: string
+  }
 }
 
 declare module '@kit.CoreFileKit' {
@@ -121,10 +135,15 @@ declare module '@kit.CoreFileKit' {
       READ_WRITE = 2,
       CREATE = 64,
       TRUNC = 512,
+      APPEND = 1024,
     }
     interface File {
       fd: number
     }
+    interface Stat {
+      size: number
+    }
+    function statSync(file: string | number): Stat
     function accessSync(path: string): boolean
     function readTextSync(path: string): string
     function openSync(path: string, mode: number): File
@@ -135,6 +154,16 @@ declare module '@kit.CoreFileKit' {
     function mkdirSync(path: string): void
     function listFileSync(path: string): string[]
     function unlinkSync(path: string): void
+  }
+  // 文档选择器:导出日志时让用户选保存位置
+  export namespace picker {
+    class DocumentSaveOptions {
+      newFileNames?: string[]
+    }
+    class DocumentViewPicker {
+      constructor(context: unknown)
+      save(options?: DocumentSaveOptions): Promise<string[]>
+    }
   }
 }
 

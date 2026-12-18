@@ -1,5 +1,4 @@
 import { Want } from '@kit.AbilityKit'
-import { hilog } from '@kit.PerformanceAnalysisKit'
 import { util } from '@kit.ArkTS'
 import { BusinessError } from '@kit.BasicServicesKit'
 import {
@@ -14,21 +13,34 @@ import {
   GuardKitEnforcer,
   GuardRule,
   GuardWantParams,
+  Logger,
   RouteTarget,
   RuleRuntime,
   RuntimePhase,
+  Session,
   SoftEnforcer,
   copyRule,
   createDefaultRule,
   createDefaultSettings,
+  describeEffects,
+  describeEvent,
+  describePhase,
+  describeSession,
+  endReasonOf,
+  formatDuration,
   gateInfoOf,
   harmonyTokensOf,
   inboxToEvents,
+  logE,
+  logI,
+  logW,
   nextWakeAt,
   phaseOf,
   resolveGuardWant,
   routeAfterOpen,
   routeFromNotice,
+  ruleLabel,
+  shortId,
   step,
   stopRule,
   deleteRule,
@@ -41,8 +53,7 @@ import { InboxItem, InboxStore } from '../store/InboxStore'
 import { LAB_PREFIX, LabService } from '../lab/LabService'
 import { NotifyAction, WANT_PARAM_ACTION, WANT_PARAM_STRATEGY } from '../notify/Notifier'
 
-const DOMAIN: number = 0x0001
-const TAG: string = 'FocusGate'
+const LOG_TAG: string = 'app'
 
 /** 用户在系统授权页或应用选择页主动取消(guardService.ErrorCode.USER_CANCELED) */
 const ERR_USER_CANCELED: number = 1019000003
@@ -66,14 +77,36 @@ function tzOffsetMin(): number {
 }
 
 /**
- * 从系统拦截页拉起本应用的 want 里取出参数。参数名 token / strategyNames 来自官方文档的描述,
- * 实机上是否原样如此需要验证,所以收到时会把原始参数打印到日志。
+ * want 参数的日志文字:逐项列出参数名与值,但 token(被管控应用的标识)只留前 6 位和长度
+ * raw: want.parameters
  */
-function readWantParams(want: Want): GuardWantParams {
+function describeWantParams(raw: Record<string, Object>): string {
+  const parts: string[] = []
+  for (const key of Object.keys(raw)) {
+    const value = raw[key]
+    if (key === 'token' && typeof value === 'string') {
+      parts.push(`token=${shortId(value)}…(${value.length}字符)`)
+    } else {
+      parts.push(`${key}=${JSON.stringify(value)}`)
+    }
+  }
+  return parts.join(' ')
+}
+
+/**
+ * 从系统拦截页拉起本应用的 want 里取出参数。参数名 token / strategyNames 来自官方文档的描述,
+ * 实机上是否原样如此需要验证,所以收到时会把参数打印到日志(token 脱敏)。
+ * want: 拉起本应用的 want
+ * log: 诊断日志
+ */
+function readWantParams(want: Want, log: Logger): GuardWantParams {
   const params: GuardWantParams = { strategyNames: [] }
   const raw = want.parameters
-  if (raw === undefined) return params
-  hilog.info(DOMAIN, TAG, 'want parameters: %{public}s', JSON.stringify(raw))
+  if (raw === undefined) {
+    logI(log, LOG_TAG, 'want 没有 parameters')
+    return params
+  }
+  logI(log, LOG_TAG, `want parameters: ${describeWantParams(raw)}`)
   const token = raw['token']
   if (typeof token === 'string') params.token = token
   const names = raw['strategyNames']
@@ -157,6 +190,7 @@ export class AppController {
 
   private readonly store: StateStore
   private readonly inbox: InboxStore
+  private readonly log: Logger
   private state: AppState
   private enforcer: Enforcer = new SoftEnforcer()
   private binding: GuardBinding | undefined = undefined
@@ -174,20 +208,23 @@ export class AppController {
   private routeSeq: number = 0
   private pendingRoute: PendingRoute | undefined = undefined
 
-  private constructor(store: StateStore, inbox: InboxStore, state: AppState) {
+  private constructor(store: StateStore, inbox: InboxStore, state: AppState, log: Logger) {
     this.store = store
     this.inbox = inbox
     this.state = state
+    this.log = log
   }
 
   /**
    * 初始化单例:读取本地状态(没有则创建),并选择 Enforcer
    * filesDir: 沙箱目录
+   * log: 诊断日志
    */
-  static async init(filesDir: string): Promise<AppController> {
+  static async init(filesDir: string, log: Logger): Promise<AppController> {
     if (AppController.instance !== undefined) return AppController.instance
-    const store = new StateStore(filesDir)
+    const store = new StateStore(filesDir, log)
     let state = store.load()
+    const loaded = state !== undefined
     if (state === undefined) {
       const deviceId = util.generateRandomUUID()
       const empty: Record<string, RuleRuntime> = {}
@@ -199,8 +236,9 @@ export class AppController {
         deviceId: deviceId,
       }
     }
-    const controller = new AppController(store, new InboxStore(filesDir), state)
+    const controller = new AppController(store, new InboxStore(filesDir, log), state, log)
     AppController.instance = controller
+    logI(log, LOG_TAG, `初始化 state=${loaded ? 'loaded' : 'new'} dev=${shortId(state.deviceId)} ${controller.stateBrief(Date.now())}`)
     await controller.refreshEnforcer()
     controller.syncNotifyFlag()
     // 应用被杀期间扩展写下的事件,启动时先合并,界面看到的就是已结算后的状态
@@ -235,16 +273,17 @@ export class AppController {
     if (binding === undefined) return
     this.authNeeded = await this.probeNeedsAuthorization(binding)
     try {
-      const guard = new GuardKitEnforcer(binding, () => Date.now(), () => tzOffsetMin())
+      const guard = new GuardKitEnforcer(binding, () => Date.now(), () => tzOffsetMin(), this.log)
       if (await guard.isAvailable()) {
         this.enforcer = guard
         this.enforcerKind = 'guardKit'
       }
     } catch (err) {
-      hilog.error(DOMAIN, TAG, 'probe guard kit failed: %{public}s', JSON.stringify(err))
+      logE(this.log, LOG_TAG, `探测系统守护失败: ${errorText(err as Error)}`)
     }
+    logI(this.log, LOG_TAG, `enforcer=${this.enforcerKind} needsAuth=${this.authNeeded}`)
     await this.enqueue(async () => {
-      await this.syncEnforcer()
+      await this.syncEnforcer('refresh')
     })
   }
 
@@ -271,11 +310,17 @@ export class AppController {
   async requestAuthorization(context: Object): Promise<void> {
     const binding = this.binding
     if (binding === undefined) return
+    logI(this.log, LOG_TAG, '请求系统守护授权')
     try {
       await binding.requestAuth(context)
       this.lastError = ''
     } catch (err) {
-      if (!isUserCanceled(err as Error)) this.lastError = errorText(err as Error)
+      if (isUserCanceled(err as Error)) {
+        logI(this.log, LOG_TAG, '用户取消了授权')
+      } else {
+        this.lastError = errorText(err as Error)
+        logE(this.log, LOG_TAG, `授权失败: ${this.lastError}`)
+      }
     }
     await this.refreshEnforcer()
   }
@@ -314,9 +359,15 @@ export class AppController {
     try {
       const tokens = await binding.pickApps(context, selected)
       this.lastError = ''
+      logI(this.log, LOG_TAG, `选择应用完成 已选=${selected.length} → ${tokens.length}`)
       return tokens
     } catch (err) {
-      if (!isUserCanceled(err as Error)) this.lastError = errorText(err as Error)
+      if (isUserCanceled(err as Error)) {
+        logI(this.log, LOG_TAG, '用户取消了选择应用')
+      } else {
+        this.lastError = errorText(err as Error)
+        logE(this.log, LOG_TAG, `选择应用失败: ${this.lastError}`)
+      }
       return undefined
     }
   }
@@ -333,20 +384,23 @@ export class AppController {
       const saved = verdict.rule
       if (!verdict.ok || saved === undefined) {
         result = { ok: false, error: verdict.error ?? 'unknown', detail: verdict.detail ?? '', ruleId: draft.id }
+        logW(this.log, LOG_TAG, `saveRule 校验失败 rule=${ruleLabel(draft, draft.id)} error=${result.error}`)
         return
       }
       const now = Date.now()
       saved.updatedAt = now
       saved.deviceId = this.state.deviceId
       const index = this.state.rules.findIndex((r: GuardRule) => r.id === saved.id)
+      logI(this.log, LOG_TAG, `saveRule ${index < 0 ? '新建' : '更新'} rule=${ruleLabel(saved, saved.id)} enabled=${saved.enabled}`
+        + ` targets=${saved.targets.length} graceLeave=${saved.graceLeaveSec}s intervalCap=${saved.checkInIntervalMin}m`)
       if (index < 0) {
         this.state.rules.push(saved)
       } else {
         this.state.rules[index] = saved
       }
-      if (!saved.enabled) stopRule(this.state, saved.id, now)
+      if (!saved.enabled) this.stopWithLog(saved.id, now, 'rule_disabled')
       this.persist()
-      await this.syncEnforcer()
+      await this.syncEnforcer('saveRule')
       result = { ok: true, error: '', detail: '', ruleId: saved.id }
     }).then(() => result)
   }
@@ -358,10 +412,11 @@ export class AppController {
   async openRule(ruleId: string): Promise<RouteTarget> {
     let route: RouteTarget = { kind: 'none', ruleId: '' }
     await this.enqueue(async () => {
-      const effects = this.applyEvent(ruleId, { type: 'open', at: Date.now() })
+      const effects = this.applyEvent(ruleId, { type: 'open', at: Date.now() }, 'ui')
       this.persist()
-      await this.syncEnforcer()
+      await this.syncEnforcer('openRule')
       route = routeAfterOpen(this.state, ruleId, effects)
+      logI(this.log, LOG_TAG, `openRule route=${route.kind} rule=${ruleLabel(this.findRule(ruleId), ruleId)}`)
     })
     return route
   }
@@ -409,9 +464,9 @@ export class AppController {
    */
   stop(ruleId: string): Promise<void> {
     return this.enqueue(async () => {
-      stopRule(this.state, ruleId, Date.now())
+      this.stopWithLog(ruleId, Date.now(), 'user_stop')
       this.persist()
-      await this.syncEnforcer()
+      await this.syncEnforcer('stop')
     })
   }
 
@@ -421,9 +476,14 @@ export class AppController {
    */
   remove(ruleId: string): Promise<void> {
     return this.enqueue(async () => {
-      deleteRule(this.state, ruleId, Date.now())
+      const now = Date.now()
+      const rule = this.findRule(ruleId)
+      const session = this.activeSessionOf(ruleId)
+      deleteRule(this.state, ruleId, now)
+      logI(this.log, LOG_TAG, `deleteRule rule=${ruleLabel(rule, ruleId)}`)
+      if (session !== undefined) this.logSessionEnd(rule, ruleId, session, 'rule_delete', 'ui', now)
       this.persist()
-      await this.syncEnforcer()
+      await this.syncEnforcer('remove')
     })
   }
 
@@ -470,9 +530,9 @@ export class AppController {
   dispatch(ruleId: string, event: FsmEvent): Promise<FsmEffect[]> {
     let effects: FsmEffect[] = []
     return this.enqueue(async () => {
-      effects = this.applyEvent(ruleId, event)
+      effects = this.applyEvent(ruleId, event, 'dispatch')
       this.persist()
-      await this.syncEnforcer()
+      await this.syncEnforcer('dispatch')
     }).then(() => effects)
   }
 
@@ -497,13 +557,14 @@ export class AppController {
       }
       // 开始会话会重新启用被停止的规则
       if (!rule.enabled) {
+        logI(this.log, LOG_TAG, `开始会话前重新启用规则 rule=${ruleLabel(rule, ruleId)}`)
         rule.enabled = true
         rule.updatedAt = Date.now()
         rule.deviceId = this.state.deviceId
       }
-      effects = this.applyEvent(ruleId, build(Date.now()))
+      effects = this.applyEvent(ruleId, build(Date.now()), 'ui')
       this.persist()
-      await this.syncEnforcer()
+      await this.syncEnforcer('command')
     })
     if (missing) return commandFailed('no_rule')
     for (const effect of effects) {
@@ -522,20 +583,26 @@ export class AppController {
     await this.enqueue(async () => {
       this.lastWant = `${new Date().toISOString()} ${JSON.stringify(want.parameters ?? {})}`
       const hint = readNoticeHint(want)
-      const resolution = resolveGuardWant(this.state, readWantParams(want), Date.now())
+      const params = readWantParams(want, this.log)
+      const resolution = resolveGuardWant(this.state, params, Date.now())
       const ruleId = resolution.ruleId
+      logI(this.log, LOG_TAG, `want 解析 token=${params.token === undefined ? '-' : shortId(params.token)} strategyNames=[${params.strategyNames.join(',')}]`
+        + ` → rule=${ruleId === undefined ? '-' : ruleLabel(this.findRule(ruleId), ruleId)} matched=${resolution.matchedStrategy ?? '-'}`
+        + ` events=[${resolution.events.map((e: FsmEvent): string => e.type).join(',')}] notice=${hint === undefined ? '-' : hint.action + '/' + hint.strategy}`
+        + ` | ${this.stateBrief(Date.now())}`)
       if (ruleId !== undefined) {
         let openEffects: FsmEffect[] = []
         for (const event of resolution.events) {
-          const effects = this.applyEvent(ruleId, event)
+          const effects = this.applyEvent(ruleId, event, 'want')
           if (event.type === 'open') openEffects = effects
         }
         this.persist()
-        await this.syncEnforcer()
+        await this.syncEnforcer('want')
         route = routeAfterOpen(this.state, ruleId, openEffects)
       } else if (hint !== undefined) {
         route = routeFromNotice(this.state, { action: hint.action, strategy: hint.strategy })
       }
+      logI(this.log, LOG_TAG, `want 路由 route=${route.kind}${route.ruleId.length > 0 ? ' rule=' + ruleLabel(this.findRule(route.ruleId), route.ruleId) : ''}`)
     })
     if (route.kind === 'none' || route.kind === 'allow') return
     this.pendingRoute = { target: route, fromSystem: true }
@@ -556,13 +623,14 @@ export class AppController {
         if (runtime === undefined) continue
         const wake = nextWakeAt(runtime, rule)
         if (wake !== null && wake <= now) {
-          this.applyEvent(rule.id, { type: 'tick', at: now })
+          logI(this.log, LOG_TAG, `tick 到期 rule=${ruleLabel(rule, rule.id)} wake=${formatDuration(now - wake)}前`)
+          this.applyEvent(rule.id, { type: 'tick', at: now }, 'tick')
           changed = true
         }
       }
       if (changed) {
         this.persist()
-        await this.syncEnforcer()
+        await this.syncEnforcer('tick')
         this.touch()
       }
     }, false)
@@ -579,23 +647,28 @@ export class AppController {
       try {
         items = this.inbox.readAll().filter((item: InboxItem) => !item.entry.name.startsWith(LAB_PREFIX))
       } catch (err) {
-        hilog.error(DOMAIN, TAG, 'read inbox failed: %{public}s', JSON.stringify(err))
+        logE(this.log, LOG_TAG, `读取 inbox 失败: ${errorText(err as Error)}`)
         return
       }
       if (items.length === 0) return
+      const now = Date.now()
+      // late = 事件写入 inbox 的时刻距现在多久:扩展回调发生时应用不在前台,这里是回到前台才结算的
+      logI(this.log, LOG_TAG, `inbox 读到 ${items.length} 条: ${items.map((item: InboxItem): string =>
+        `${item.entry.kind}(${item.entry.name === '' ? '-' : item.entry.name}) late=${formatDuration(now - item.entry.at)}`).join(' ')}`)
       const result = inboxToEvents(this.state, items.map((item: InboxItem) => item.entry))
       for (const ruleEvents of result.ruleEvents) {
         for (const event of ruleEvents.events) {
-          this.applyEvent(ruleEvents.ruleId, event)
+          this.applyEvent(ruleEvents.ruleId, event, 'inbox')
         }
       }
       for (const item of items) {
         this.inbox.remove(item.file)
       }
       authChanged = result.authChanged
+      logI(this.log, LOG_TAG, `inbox 结算 → rules=${result.ruleEvents.length} authChanged=${authChanged}`)
       if (result.ruleEvents.length > 0) {
         this.persist()
-        await this.syncEnforcer()
+        await this.syncEnforcer('inbox')
         this.touch()
       }
     }, false)
@@ -613,6 +686,7 @@ export class AppController {
       settings.notificationsEnabled = enabled
       settings.updatedAt = Date.now()
       settings.deviceId = this.state.deviceId
+      logI(this.log, LOG_TAG, `通知开关 enabled=${enabled}`)
       this.persist()
       this.syncNotifyFlag()
     })
@@ -623,7 +697,7 @@ export class AppController {
     try {
       this.inbox.writeNotifyFlag(this.state.settings.notificationsEnabled)
     } catch (err) {
-      hilog.error(DOMAIN, TAG, 'write notify flag failed: %{public}s', JSON.stringify(err))
+      logE(this.log, LOG_TAG, `写通知开关失败: ${errorText(err as Error)}`)
     }
   }
 
@@ -643,9 +717,18 @@ export class AppController {
     return undefined
   }
 
-  private applyEvent(ruleId: string, event: FsmEvent): FsmEffect[] {
+  /**
+   * 把事件送入状态机并记录结果
+   * ruleId: 规则 ID
+   * event: 状态机事件
+   * cause: 事件来源,写进日志(ui 界面操作 / want 系统拦截页或通知 / inbox 扩展回调 / tick 前台结算 / dispatch 外部直接派发)
+   */
+  private applyEvent(ruleId: string, event: FsmEvent, cause: string): FsmEffect[] {
     const rule = this.findRule(ruleId)
-    if (rule === undefined) return []
+    if (rule === undefined) {
+      logW(this.log, LOG_TAG, `事件被丢弃:规则不存在 rule=${ruleLabel(undefined, ruleId)} ev=${describeEvent(event, tzOffsetMin())} by=${cause}`)
+      return []
+    }
     const empty: RuleRuntime = { ruleId: ruleId }
     const runtime = this.state.runtime[ruleId] ?? empty
     const result = step(runtime, rule, event, { deviceId: this.state.deviceId, tzOffsetMin: tzOffsetMin() })
@@ -655,24 +738,102 @@ export class AppController {
         this.state.sessions.push(effect.session)
       }
     }
+    this.logStep(rule, event, runtime, result.runtime, result.effects, cause)
     return result.effects
+  }
+
+  /**
+   * 记一条状态机转移:事件、阶段变化、效果和转移后的会话;空转的 tick 不记,会话结束另记一条
+   */
+  private logStep(rule: GuardRule, event: FsmEvent, before: RuleRuntime, after: RuleRuntime, effects: FsmEffect[], cause: string): void {
+    const phaseBefore = describePhase(before)
+    const phaseAfter = describePhase(after)
+    if (event.type === 'tick' && effects.length === 0 && phaseBefore === phaseAfter) return
+    const label = ruleLabel(rule, rule.id)
+    logI(this.log, LOG_TAG, `step rule=${label} ev=${describeEvent(event, tzOffsetMin())} by=${cause} phase=${phaseBefore}→${phaseAfter}`
+      + ` effects=${describeEffects(effects)} session=${describeSession(after.session, event.at, tzOffsetMin())}`)
+    for (const effect of effects) {
+      if (effect.type === 'sessionEnded' && effect.session !== undefined) {
+        this.logSessionEnd(rule, rule.id, effect.session, endReasonOf(event), cause, event.at)
+      }
+    }
+  }
+
+  /**
+   * 记一条会话结束:原因、来源、起止与已用时长,排查"会话为什么没了"看这一条
+   * rule: 所属规则,可为空
+   * ruleId: 规则 ID
+   * session: 已结束(或即将被结束)的会话
+   * reason: 结束原因(answer_done / answer_giveUp / finish_done / finish_giveUp / rule_disabled / user_stop / rule_delete / settle_*)
+   * cause: 事件来源
+   * now: 结算时刻
+   */
+  private logSessionEnd(rule: GuardRule | undefined, ruleId: string, session: Session, reason: string, cause: string, now: number): void {
+    logI(this.log, LOG_TAG, `session END reason=${reason} by=${cause} rule=${ruleLabel(rule, ruleId)} ${describeSession(session, now, tzOffsetMin())}`)
+  }
+
+  /** 规则当前进行中的会话,没有返回 undefined */
+  private activeSessionOf(ruleId: string): Session | undefined {
+    const session = this.state.runtime[ruleId]?.session
+    if (session === undefined || session.status !== 'active') return undefined
+    return session
+  }
+
+  /**
+   * 停止规则并记日志:进行中的会话被归档时记一条 session END
+   * ruleId: 规则 ID
+   * now: 当前时间戳
+   * reason: 结束原因
+   */
+  private stopWithLog(ruleId: string, now: number, reason: string): void {
+    const rule = this.findRule(ruleId)
+    const session = this.activeSessionOf(ruleId)
+    stopRule(this.state, ruleId, now)
+    logI(this.log, LOG_TAG, `stopRule reason=${reason} rule=${ruleLabel(rule, ruleId)} hadSession=${session !== undefined}`)
+    // stopRule 原地改了会话(status / endedAt),这里拿到的是已归档的状态
+    if (session !== undefined) this.logSessionEnd(rule, ruleId, session, reason, 'ui', now)
+  }
+
+  /**
+   * 当前状态的一行摘要:规则数与每条有会话的规则的阶段,在启动与收到 want 时记录,
+   * 用来回答"这时候到底有没有进行中的会话"
+   * now: 当前时间戳
+   */
+  private stateBrief(now: number): string {
+    let enabled = 0
+    let total = 0
+    const active: string[] = []
+    for (const rule of this.state.rules) {
+      if (rule.deleted) continue
+      total++
+      if (rule.enabled) enabled++
+      const runtime = this.state.runtime[rule.id]
+      if (runtime !== undefined && phaseOf(runtime) !== 'idle') {
+        active.push(`${ruleLabel(rule, rule.id)}:${phaseOf(runtime)} ${describeSession(runtime.session, now, tzOffsetMin())}`)
+      }
+    }
+    return `rules=${total}(启用${enabled}) sessions=${this.state.sessions.length} active=[${active.join(' | ')}]`
   }
 
   private persist(): void {
     try {
       this.store.save(this.state)
     } catch (err) {
-      hilog.error(DOMAIN, TAG, 'persist state failed: %{public}s', JSON.stringify(err))
+      logE(this.log, LOG_TAG, `保存状态失败: ${errorText(err as Error)}`)
     }
   }
 
-  private async syncEnforcer(): Promise<void> {
+  /**
+   * 让系统限制与当前状态一致
+   * cause: 触发同步的原因,写进失败日志
+   */
+  private async syncEnforcer(cause: string): Promise<void> {
     try {
       await this.enforcer.sync(this.state)
       this.lastError = ''
     } catch (err) {
       this.lastError = errorText(err as Error)
-      hilog.error(DOMAIN, TAG, 'sync enforcer failed: %{public}s', this.lastError)
+      logE(this.log, LOG_TAG, `同步系统限制失败 by=${cause} kind=${this.enforcerKind}: ${this.lastError}`)
     }
   }
 

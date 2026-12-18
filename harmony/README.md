@@ -10,15 +10,15 @@
 harmony/
   build-profile.json5      # products: soft / guard
   AppScope/                # app.json5、应用图标与名称
-  core/                    # HAR @focusgate/core:状态机 / 合并 / 校验 / 规则校验 / 统计 / 路由 / 守护策略规划 / inbox / Enforcer + Hypium 本地单测
+  core/                    # HAR @focusgate/core:状态机 / 合并 / 校验 / 规则校验 / 统计 / 路由 / 守护策略规划 / inbox / Enforcer / 诊断日志(log/) + Hypium 本地单测
   entry/                   # UIAbility + ArkUI
-    src/main/              #   soft 与 guard 共用:EntryAbility / AppController / StateStore / InboxStore / Notifier / pages(Navigation + Tabs)
+    src/main/              #   soft 与 guard 共用:EntryAbility / AppController / StateStore / InboxStore / Notifier / log(AppLog) / pages(Navigation + Tabs)
     src/guard/             #   仅 guard:真实 Guard Kit 绑定与守护扩展(后台结算 + 通知)
   scripts/
     sync-vectors.py        # 同步测试向量副本
-    host-check/verify.sh   # 没有 DevEco 时的宿主机自检
+    host-check/verify.sh   # 没有 DevEco 时的宿主机自检(含诊断日志端到端)
     verify-hap.py          # 检查 HAP 的权限、源集与守护扩展声明
-    device-smoke.sh        # 真机冒烟辅助:安装 / 启动 / 截图 / 点按 / 日志
+    device-smoke.sh        # 真机冒烟辅助:安装 / 启动 / 截图 / 点按 / hilog / 应用诊断日志(applog)
 ```
 
 ## 系统能力
@@ -39,7 +39,7 @@ Screen Time Guard Kit(屏幕时间守护服务)。**不使用**无障碍扩展�
 ## 开发流程
 
 - 改了 `docs/spec/test-vectors/*.json` 后,执行 `python3 harmony/scripts/sync-vectors.py` 重新生成 `core/src/test/vectors/VectorData.ets`(不要手改);加 `--check` 只校验是否同步
-- 没有 DevEco 时:`bash harmony/scripts/host-check/verify.sh`(需先在 `extension/` 下 `npm ci`)。它跑向量同步检查、`core` 的 `tsc --strict` 与全部 Hypium 单测(兼容 shim,185 项)、`entry` 两个变体的类型检查和守护绑定的集成测试(Kit mock)
+- 没有 DevEco 时:`bash harmony/scripts/host-check/verify.sh`(需先在 `extension/` 下 `npm ci`)。它跑向量同步检查、`core` 的 `tsc --strict` 与全部 Hypium 单测(兼容 shim,154 项)、`entry` 两个变体的类型检查、守护绑定的集成测试(Kit mock)和诊断日志的端到端测试(真实 `AppController` / `AppLog` / 守护扩展,分三个进程复现"建会话 → 扩展回调 → 主进程重启结算")
 - 有 DevEco 时:对 `core` 模块运行 `src/test` 下的 Hypium 用例;`soft` / `guard` 用不同 product 构建
 
 ## 生成 HAP
@@ -72,7 +72,13 @@ scripts/device-smoke.sh install entry/build/guard/outputs/guard/entry-guard-sign
 scripts/device-smoke.sh launch          # 唤醒、强制停止并重新启动
 scripts/device-smoke.sh shot rules      # 截图到 /tmp/rules.png(用 uitest screenCap)
 scripts/device-smoke.sh tap 636 1487    # 设备像素坐标(本机 1272x2860)
+scripts/device-smoke.sh applog 'session END|want 解析'   # 应用自己的诊断日志(主进程 + 守护扩展按时间合并),参数是过滤正则
+scripts/device-smoke.sh applog-clear                      # 清空设备上的诊断日志
 ```
+
+诊断日志是排查“为什么这时弹了拦截 / 会话为什么结束”的主要依据,格式与读法见 [`docs/platform/harmony.md`](../docs/platform/harmony.md) 的“诊断日志”。
+
+**签名过期**:DevEco 自动签名生成的 debug Profile 只有 14 天有效期,过期后命令行构建在签名一步报 `The certificate has expired`(编译与打包本身不受影响)。需要在 DevEco 里重新执行“自动签名”(手机连着、已登录华为账号)。
 
 逐项清单见 [`docs/platform/harmony.md`](../docs/platform/harmony.md) 的“真机清单”。
 

@@ -13,6 +13,9 @@
 #   back                         返回键
 #   home                         回到桌面
 #   logs [秒数]                  抓取应用 hilog(FocusGate 标签),默认 5 秒
+#   applog [过滤正则]            拉取应用自己的诊断日志(主进程 + 守护扩展),按时间合并输出;
+#                                同时保存到 $OUT_DIR/harmony-applog.txt。只有 debug 签名的包能读沙箱
+#   applog-clear                 清空设备上的诊断日志
 #   size                         打印屏幕分辨率
 #
 # 环境变量: DEVICE 指定设备序列号(多台设备时必填),HDC 指定 hdc 路径,OUT_DIR 指定截图目录。
@@ -22,6 +25,8 @@ set -euo pipefail
 BUNDLE="app.focusgate.harmony"
 ABILITY="EntryAbility"
 OUT_DIR="${OUT_DIR:-/tmp}"
+# 应用沙箱里的日志目录(AppLog 写在 filesDir/logs;主进程 focusgate*.log,守护扩展 ext*.log)
+APP_LOG_DIR="/data/app/el2/100/base/$BUNDLE/haps/entry/files/logs"
 
 HDC_BIN="${HDC:-}"
 if [ -z "$HDC_BIN" ]; then
@@ -41,7 +46,7 @@ hd() {
 }
 
 cmd="${1:-}"
-[ -n "$cmd" ] || { sed -n '2,22p' "$0"; exit 1; }
+[ -n "$cmd" ] || { sed -n '2,26p' "$0"; exit 1; }
 shift
 
 case "$cmd" in
@@ -81,7 +86,30 @@ case "$cmd" in
     ;;
   logs)
     secs="${1:-5}"
-    hd shell "hilog -x" | grep -E "FocusGate|focusgate" | tail -n "$((secs * 20))"
+    # -a:hilog 输出里夹带控制字符,grep 会误判成二进制而什么都不打印
+    hd shell "hilog -x" | grep -aE "FocusGate|focusgate" | tail -n "$((secs * 20))"
+    ;;
+  applog)
+    pattern="${1:-.}"
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    hd file recv "$APP_LOG_DIR" "$tmp" >/dev/null 2>&1 || { echo "拉取失败:应用尚未写过日志,或不是 debug 签名的包" >&2; exit 1; }
+    # 目录名取决于 hdc 版本:可能是 $tmp/logs 也可能直接铺在 $tmp 下
+    dir="$tmp"; [ -d "$tmp/logs" ] && dir="$tmp/logs"
+    # 每组文件从旧到新(数字越大越旧)依次拼接,再按"日期 时间"稳定排序合并两个进程
+    files=()
+    for base in focusgate ext; do
+      for f in "$dir/$base.2.log" "$dir/$base.1.log" "$dir/$base.log"; do
+        if [ -f "$f" ]; then files+=("$f"); fi
+      done
+    done
+    [ "${#files[@]}" -gt 0 ] || { echo "设备上还没有日志文件" >&2; exit 1; }
+    cat "${files[@]}" | sort -s -k1,2 > "$OUT_DIR/harmony-applog.txt"
+    grep -E "$pattern" "$OUT_DIR/harmony-applog.txt" || true
+    echo "(完整日志: $OUT_DIR/harmony-applog.txt)" >&2
+    ;;
+  applog-clear)
+    hd shell "rm -f $APP_LOG_DIR/*.log"
     ;;
   size)
     hd shell "hidumper -s RenderService -a screen" | grep -iE "physical|render size|activeMode" | head -5

@@ -199,18 +199,44 @@ sequenceDiagram
 | 守门 `GateView` | 写目标 + 选回看间隔,今天已开几次几分钟;系统拦截页拉起时完成后 `terminateSelf` | `gateInfo` / `startGoal` |
 | 询问 `CheckInView` | 已完成 / 还没 / 放下;连续"还没"达到阈值时建议放下;现在没有等待回答的询问则只提示 | `answer` / `finish` |
 | 统计 `StatsTab` | 今天 / 7 天 / 30 天:打开次数、花费时间、每日柱状图、按规则分组(鸿蒙拿不到应用名,所以按规则名)、最近 20 次会话 | `totalsOf` / `dailyBuckets` / `perRuleTotals` |
-| 设置 `SettingsTab` | 系统守护状态与授权、通知开关(含系统通知权限申请)、语言说明、能力边界、开发者区(只在 `guard` 产物显示,入口是真机实验场) | `AppController.enforcerKind` / `setNotificationsEnabled` |
+| 设置 `SettingsTab` | 系统守护状态与授权、通知开关(含系统通知权限申请)、语言说明、能力边界、诊断日志(大小 / 导出 / 清空,见“诊断日志”)、开发者区(只在 `guard` 产物显示,入口是真机实验场) | `AppController.enforcerKind` / `setNotificationsEnabled` |
 
 - **状态刷新**:`AppController` 所有改动完成后 `touch()`,递增 `AppStorage` 的 `fgRev`;各页用 `@StorageProp('fgRev') @Watch` 重新读取。`Index` 前台每秒 `settleDue()`(合并 inbox + 补 `tick`)后再 `touch()` 刷新倒计时。规则卡片的 `ForEach` key 不含秒数,倒计时单独存在 `Record` 里,避免每秒销毁重建卡片而吞掉点击。
 - **路由**:`openRule` → `routeAfterOpen` 决定页面(守门 / 询问 / 已放行)。系统拦截页或通知拉起时 `handleWant` 把 `PendingRoute{target, fromSystem}` 放进控制器并递增 `fgRouteSeq`,`Index` 的 `@Watch` 取走后清栈并压入页面;冷启动时路由可能早于页面创建,`aboutToAppear` 也会取一次。
 - **ArkUI 约束**(踩过的坑):自定义组件成员不能叫 `enabled` / `tabIndex` 这类与 `CustomComponent` 同名的属性;自定义组件不能叫 `Stepper`(与内置组件冲突);会随父组件变化的成员必须用 `@Prop`,否则只在创建时赋值一次(`Chip.selected`、`NumberStepper.value`);`ForEach` 的 key 不变则条目不会重建。
 - **没有实现**:导出 / 导入(`ExportPayload` 校验逻辑在 core 里有,但界面没有入口);自定义拦截页(系统托管)。
 
+## 诊断日志
+
+排查"为什么这时弹了拦截 / 会话为什么没了 / 扩展有没有回调"靠它。设计与 Android 端对应(接口 + 空实现默认 + 文件轮转 + 镜像到系统日志),按鸿蒙的进程模型做了调整。
+
+- **结构**:`core/log` 是纯逻辑——`Logger` 接口与 `NOOP_LOGGER`(所有可选日志参数的默认值)、`FileLogger`(按字节轮转,文件操作经 `LogFs` 抽象,宿主机用内存实现测试)、`LogFormat`(行格式、按时间合并多文件)、`LogDescribe`(事件 / 效果 / 会话转成一行文字)。`entry/log/AppLog` 是真机实现:写沙箱文件并同步镜像到 hilog。日志绝不抛异常,写失败只记到 `FileLogger.lastError`。
+- **两个进程分文件**:主进程写 `filesDir/logs/focusgate*.log`,守护扩展进程写 `ext*.log`,不会两个进程写同一个文件;导出时按时间合并。轮转 1 MB × 3 个文件(`.log` → `.1.log` → `.2.log`)。写入是**同步**的(`OpenMode.APPEND`,不 `fsync`):扩展回调后只有约 30 ms,不能依赖异步队列;写进内核后进程被杀也不会丢。
+- **行格式**:`2026-12-18 14:05:09.123 I/app[a3f9] 消息`。方括号是进程实例号(每次进程启动随机生成),看到它变了就是进程重启过。hilog 镜像带 `%{public}`(否则内容会被系统打码成 `<private>`),标签主进程 `FocusGate`、扩展 `FocusGateExt`。
+- **不记录**:目标文字(只记长度);应用 token 只留前 6 位和长度。
+
+| 标签 | 内容 |
+|--|--|
+| `app` | 进程启动标记(角色、实例号、机型、系统、时区)、初始化时的状态摘要、每次状态机转移 `step rule= ev= by= phase=a→b effects= session=`、`session END reason= by=`、规则保存 / 停止 / 删除、`want` 参数与解析结果(命中哪条规则、匹配到哪个策略、送了哪些事件、最终路由)、`inbox` 读到什么与迟到多久、前台 `tick` 到期 |
+| `ability` | `onCreate` 的 `launchReason` 与 **`lastExit`(上一个进程为什么退出:`NORMAL` / `JS_ERROR` / `CPP_CRASH` / `APP_FREEZE` ...)**、`onNewWant`、前后台切换、销毁 |
+| `enforcer` | 每次同步系统限制:期望的直接限制个数与目标策略、系统现有策略、将要执行的操作序列(`addStrategy(名[startEnd 起~止 blocklist tokens=n])` / `setBlockedApps(n=…)` ...)、失败的那一步、耗时 |
+| `store` / `inbox` | `state.json` 不存在 / 不合法(原文件改名保留为 `state.json.corrupt`,不再被下一次保存静默覆盖)、丢弃旧版本会话数、损坏的 inbox 事件被删除 |
+| `ext` | 扩展进程每次回调(`start` / `stop` / `authOn` / `authOff` + 策略名)、inbox 写入耗时、通知是否发起 / 为什么没发 / 是否真发出(进程可能先被回收,这条不一定写得出来) |
+
+**怎么取**:`harmony/scripts/device-smoke.sh applog [过滤正则]`(`hdc file recv` 拉沙箱目录,两个进程按时间合并,只有 debug 签名的包能读沙箱);`applog-clear` 清空。不拉文件也可以直接 `hilog -x | grep FocusGate`。设置页「诊断日志」卡片可导出(系统文件选择器保存为 `attention-log-<时间>.txt`)与清空。
+
+**排查模板**:
+- *会话为什么结束*:搜 `session END`,看 `reason`:`answer_done` / `answer_giveUp`(询问页回答)、`finish_*`(主动结束)、`user_stop`(规则页停止)、`rule_disabled`(保存时停用)、`rule_delete`。鸿蒙端没有"离开超时"这条路径——托管平台不产生 leave / return 事件,会话只会被用户操作结束。
+- *为什么这时被拦截 / 没被拦截*:看拦截前最近一条 `sync 期望 blocked=N`:`N>0` 说明当时对所选应用施加了直接限制(空闲或等待回答);进行中的目标会话 `blocked=0` 且有 `fg_g_*` 起止策略。再看 `want 解析` 里的 `matched=` 与 `events=`。
+- *后台打断有没有送达*:`ext.log` 里有 `callback start`,主进程下一次启动 / 回前台时 `inbox 读到 … late=` 给出这条事件隔了多久才被结算,随后的 `step … ev=usageDue … by=inbox` 是结算本身。
+- *状态怎么丢了*:看 `ability` 的 `lastExit` 与 `store` 的 `state.json 不合法`。
+
 ## 已知限制与应对
 
 | 限制 | 说明与应对 |
 |--|--|
 | ACL 与签名 | 本机已通过 DevEco 自动签名获得含守护 ACL 的 debug Profile,并成功安装 `guard` 到 nova 14 Ultra。正式发布资格仍按官方受限权限流程申请 |
+| debug Profile 14 天过期 | 自动签名生成的 debug Profile 有效期只有 14 天(`not-after` 到期后命令行签名报 `The certificate has expired`)。过期后在 DevEco 里重新执行"自动签名"(设备连着、已登录华为账号),再把 `build-profile.json5` 里生成的 `signingConfigs` 移到 `signing-config.local.json`(见 `harmony/README.md`) |
 | 设备 / 地区 / 空间 | 仅中国境内 Phone / Tablet 主空间,不支持分身与隐私空间;运行时探测不可用或授权撤回时自动降级到 `SoftEnforcer` 并提示 |
 | 拦截 UI | 系统托管,不可自定义 |
 | 策略数量上限 50 | `sync()` 主动删除已结束会话的策略,避免累计触发 `1019000004` |
@@ -222,10 +248,11 @@ sequenceDiagram
 
 1. 起止时间策略的 `repeat: []` 只执行一次,限制窗口结束点设在本轮放行开始前一分钟,避免跨日窗口提前限制。截止时刻在午夜附近、系统触发策略是否立即打断**全屏视频**仍需实机覆盖。后台策略窗口最长不足 24 小时;若过期后一直不回本 App,窗口结束会解除策略限制,下次进入本 App 再恢复直接限制。
 2. `stopGuardStrategy` 是否同 `removeGuardStrategy` 一样触发扩展的 `onStop`(只验证了删除;`GuardKitEnforcer` 现在只用删除,不依赖 stop)。
-3. 移除限定时长之后的整条链路(界面、状态机、扩展回调、策略规划)只过了宿主机类型检查与核心测试,还没用 DevEco 重新编译,也没有在真机回归。
+3. 移除限定时长之后的整条链路已用 DevEco 重新编译(`soft` / `guard`),真机上走通了"开始目标会话 → 后台扩展回调 → 主进程结算 → 停止"(见“已在真机验证”的诊断日志一条);询问页的回答、通知点击、全屏视频打断等其余分支还没按“真机清单”回归。
 4. 英文界面只检查了三套资源的键与占位符一致,没有切到英文系统实际看过;`soft` 产物只做了编译与 HAP 校验,未签名无法装机(逻辑与 `guard` 共用同一份界面和状态机)。
 5. 主进程被杀后通过**通知点击**冷启动、直接进入询问页的路径;冷启动经系统拦截页进入 Gate 已验证,通知点击只验证了应用在后台存活的情况。
 6. `reminderAgentManager`(到点必响的提醒)需要云侧开通,当前账号不可用;通知只能尽力而为。
+7. 诊断日志里扩展发起的通知(`notify=requested`)是否真的显示在通知栏没有核对(日志只能证明请求已发出);`lastExit` 只见过 `NORMAL(2)`,崩溃 / 卡死类取值没有制造过。
 
 ### 已在真机验证
 
@@ -240,6 +267,7 @@ nova 14 Ultra(MRT-AL10,HarmonyOS 7.0.0,API 26),`guard` 签名包:
 - **守门**:从规则页或系统拦截页进入;冷启动(先 `aa force-stop` 应用)后点 Edge 的拦截页“前往 FocusGate”,直接落在该规则的 Gate;目标为空时提示“目标有点笼统”;带目标会话能开始。**放行后 `terminateSelf()` 回到桌面**,不会自动回到被限制的应用,用户需要再点开它。
 - **目标询问**:带目标会话在 `nextCheckInAt` 到点时,应用在后台(主进程存活)收到“确认一下进度”通知;点击通知进入询问页并显示“连续 1 次没完成,再 2 次会建议你放下”;回答“已完成”后会话结束并 `terminateSelf` 回桌面。应用在前台时也能从卡片进入询问页。
 - **后台结算**:应用在后台时,额度用尽 / 窗口开始由扩展写 inbox,再次打开时已结算,前台每秒合并 inbox 不会重复结算(见 E1~E6)。
+- **诊断日志**(移除限定时长之后的版本,2026-12-18,OpenHarmony 7.0.0.111):`OpenMode.APPEND` 追加写与 `statSync` 在沙箱里正常;**主进程被 `aa force-stop` 杀掉后**,5 分钟目标会话的起止策略仍在 14:19:00.252 准时回调扩展,`callback start` / `inbox 已写入 start +3ms` 三行日志与 inbox 文件在同一次回调里全部落盘;11 秒后冷启动主进程,日志依次是 `inbox 读到 1 条: start(fg_g_…) late=11s` → `step … ev=usageDue … by=inbox phase=goalSession→checkIn` → `sync 期望 blocked=2 … removeStrategy(fg_g_…)`,随后 `stop` 回调也被读到(`late=0s`);规则页卡片与日志一致("等待你确认目标进度")。点"停止并解除限制"记 `session END reason=user_stop … used=5m04s`。hilog 镜像全部是明文(没有 `<private>`);目标文字在应用日志与 hilog 中均为 0 次出现(只记 `goalLen`);设置页卡片显示大小、「导出日志」经系统文件选择器保存为 `attention-log-<时间>.txt`(2508 B,与卡片显示的 2.4 KB 一致,首尾行与应用日志相符,不含目标文字)、「清空日志」后只剩 `===== 日志已清空 =====` 一行;`launchParam.lastExitReason` 有值(`NORMAL(2)`);旧版本升级丢弃了 12 条限定时长会话,并记在 `store` 日志里。
 
 构建层已验证:两个 target 的实际源码选择、HAP 权限清单、`extensionAbilities` 与入口 ArkUI 编译通过;`modelVersion=5.0.0` 与当前 DevEco 工具链兼容。核心测试(137 项,移除限定时长之后的数量)已通过宿主机 shim 运行。
 
@@ -270,7 +298,7 @@ nova 14 Ultra(MRT-AL10,HarmonyOS 7.0.0,API 26),`guard` 签名包:
 bash harmony/scripts/host-check/verify.sh
 ```
 
-依次做:向量副本同步检查 → `core` 的 `tsc --strict` + 全部 Hypium 单测(用兼容 shim 跑,目前 137 项)→ `entry` 的 soft / guard 变体 `tsc --strict`(不含顶层 `pages`,ArkUI 声明式语法只能靠 hvigor 编译检查)→ 守护绑定集成测试(用 Kit mock 跑 start / stop / delete / restart / 解除限制的批量与回退)。它只能抓逻辑与类型自洽问题,不能代替 DevEco 编译、`hvigor test` 和真机验证。在 DevEco 里则对 `core` 模块直接运行 `src/test` 下的 Hypium 用例。
+依次做:向量副本同步检查 → `core` 的 `tsc --strict` + 全部 Hypium 单测(用兼容 shim 跑,目前 154 项)→ `entry` 的 soft / guard 变体 `tsc --strict`(不含顶层 `pages`,ArkUI 声明式语法只能靠 hvigor 编译检查)→ 守护绑定集成测试(用 Kit mock 跑 start / stop / delete / restart / 解除限制的批量与回退)→ 诊断日志端到端(真实 `AppController` / `AppLog` / 守护扩展,Kit 换成 `kit-stubs.ts`,`fileIo` 映射到真实文件;分三个独立进程复现"主进程建会话 → 扩展回调 → 主进程重启结算",检查合并日志的内容、顺序与脱敏;加环境变量 `FG_E2E_PRINT=1` 可打印合并后的日志)。它只能抓逻辑与类型自洽问题,**不能**代替 DevEco 编译(ArkTS 比 `tsc --strict` 更严,例如只能 `throw` 出 `Error` 类型)、`hvigor test` 和真机验证。在 DevEco 里则对 `core` 模块直接运行 `src/test` 下的 Hypium 用例。
 
 ### 编译与 HAP 校验
 
@@ -297,6 +325,7 @@ python3 scripts/verify-hap.py guard entry/build/guard/outputs/guard/entry-guard-
 7. 带目标会话:后台等到回看时间 → 收到通知 → 点击进入询问页 → 回答。
 8. 统计页有数据;设置页通知开关、授权状态正确。
 9. 删除规则后 `aa start` 对应应用不再被拦截。
+10. 诊断日志:`device-smoke.sh applog` 能拉到主进程日志;扩展触发过一次后 `ext.log` 里有 `callback start`,两个进程的行按时间合并;设置页「诊断日志」能导出(系统文件选择器)与清空;所有 hilog 行是明文(不是 `<private>`)。(2026-12-18 已逐项走过)
 
 ## 可选增强(上架后)
 

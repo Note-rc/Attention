@@ -2,9 +2,12 @@ import { AppState } from '../core/Types'
 import { Enforcer } from './Enforcer'
 import { GuardBinding } from './GuardBinding'
 import { GuardPlan, StrategyPlan, STRATEGY_PREFIX, diffStrategies, planGuard, harmonyTokensOf } from './GuardPlan'
+import { Logger, NOOP_LOGGER, logE, logI } from '../log/Logger'
 
 // 基于 Screen Time Guard Kit 的 Enforcer。规划与操作排序是纯逻辑(planOperations,可在宿主机测试),
 // 这里只负责查询系统现状、按顺序执行操作。需要守护 ACL 和用户授权。
+
+const LOG_TAG: string = 'enforcer'
 
 export type GuardOperationType = 'addStrategy' | 'removeStrategy' | 'startStrategy' | 'setBlockedApps'
 
@@ -50,21 +53,50 @@ export function planOperations(plan: GuardPlan, existing: StrategyPlan[]): Guard
   return ops
 }
 
+/**
+ * 一个策略的日志描述:名称 + 类型 + 起止时刻 / 额度 + 限制类型 + token 数(不写 token 本身)
+ * s: 策略定义
+ */
+export function describeStrategy(s: StrategyPlan): string {
+  let window = ''
+  if (s.startTime !== undefined && s.endTime !== undefined) window = ` ${s.startTime}~${s.endTime}`
+  if (s.totalDurationMin !== undefined) window += ` ${s.totalDurationMin}m`
+  return `${s.name}[${s.kind}${window} ${s.restriction} tokens=${s.tokens.length}]`
+}
+
+/**
+ * 一个操作的日志描述,如 addStrategy(fg_g_ab12[startEnd 14:20~14:09 blocklist tokens=2])、setBlockedApps(n=3)
+ * op: 要执行的操作
+ */
+export function describeOperation(op: GuardOperation): string {
+  if (op.type === 'addStrategy' && op.strategy !== undefined) return `addStrategy(${describeStrategy(op.strategy)})`
+  if (op.type === 'setBlockedApps') return `setBlockedApps(n=${op.tokens === undefined ? 0 : op.tokens.length})`
+  return `${op.type}(${op.name === undefined ? '' : op.name})`
+}
+
+function strategyNames(list: StrategyPlan[]): string {
+  if (list.length === 0) return '-'
+  return list.map((s: StrategyPlan): string => s.name).join(',')
+}
+
 export class GuardKitEnforcer implements Enforcer {
   private readonly binding: GuardBinding
   private readonly now: () => number
   private readonly tzOffsetMin: () => number
+  private readonly log: Logger
   private managedTokens: string[] = []
 
   /**
    * binding: 系统守护能力绑定
    * now: 当前时间戳来源
    * tzOffsetMin: 设备时区偏移分钟数来源,用于起止时间策略的 HH:mm
+   * log: 诊断日志,默认不记录
    */
-  constructor(binding: GuardBinding, now: () => number, tzOffsetMin: () => number) {
+  constructor(binding: GuardBinding, now: () => number, tzOffsetMin: () => number, log: Logger = NOOP_LOGGER) {
     this.binding = binding
     this.now = now
     this.tzOffsetMin = tzOffsetMin
+    this.log = log
   }
 
   async isAvailable(): Promise<boolean> {
@@ -80,9 +112,20 @@ export class GuardKitEnforcer implements Enforcer {
     for (const strategy of existing) {
       if (strategy.name.startsWith(STRATEGY_PREFIX)) this.rememberTokens(strategy.tokens)
     }
-    for (const op of planOperations(plan, existing)) {
-      await this.execute(op)
+    const ops = planOperations(plan, existing)
+    const begin = this.now()
+    logI(this.log, LOG_TAG, `sync 期望 blocked=${plan.blockedTokens.length}${plan.truncated ? '(已截断)' : ''} strategies=${strategyNames(plan.strategies)}`
+      + ` | 系统现有=${strategyNames(existing)} | ops=${ops.map((op: GuardOperation): string => describeOperation(op)).join(' ')}`)
+    for (const op of ops) {
+      try {
+        await this.execute(op)
+      } catch (err) {
+        logE(this.log, LOG_TAG, `sync 失败 op=${describeOperation(op)}`)
+        // ArkTS 只允许抛 Error 类型;原样交给上层(AppController)带着错误码记日志
+        throw err as Error
+      }
     }
+    logI(this.log, LOG_TAG, `sync 完成 ops=${ops.length} +${this.now() - begin}ms`)
   }
 
   async clear(): Promise<void> {
@@ -90,6 +133,7 @@ export class GuardKitEnforcer implements Enforcer {
     for (const s of existing) {
       if (s.name.startsWith(STRATEGY_PREFIX)) this.rememberTokens(s.tokens)
     }
+    logI(this.log, LOG_TAG, `clear 解除全部限制 tokens=${this.managedTokens.length} strategies=${strategyNames(existing)}`)
     await this.binding.setBlockedApps([], this.managedTokens)
     for (const s of existing) {
       if (s.name.startsWith(STRATEGY_PREFIX)) await this.binding.removeStrategy(s.name)

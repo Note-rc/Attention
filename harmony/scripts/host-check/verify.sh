@@ -96,4 +96,22 @@ done
   --outfile="$BUILD/guard-binding.cjs" --log-level=warning
 node "$BUILD/guard-binding.cjs"
 
+# 诊断日志端到端:真实 AppController / AppLog / 守护扩展,系统 Kit 换成 kit-stubs(fileIo 映射到真实文件)。
+# 分三个独立进程复现"主进程建会话 → 扩展进程回调 → 主进程重启结算",检查合并日志的内容、顺序与脱敏。
+"$BIN/esbuild" "$HERE/app-log-e2e.test.ts" --bundle --platform=node --format=cjs \
+  --tsconfig="$BUILD/entry-guard/tsconfig.json" \
+  --alias:@kit.AbilityKit="$HERE/kit-stubs.ts" \
+  --alias:@kit.ArkTS="$HERE/kit-stubs.ts" \
+  --alias:@kit.BasicServicesKit="$HERE/kit-stubs.ts" \
+  --alias:@kit.CoreFileKit="$HERE/kit-stubs.ts" \
+  --alias:@kit.NotificationKit="$HERE/kit-stubs.ts" \
+  --alias:@kit.PerformanceAnalysisKit="$HERE/kit-stubs.ts" \
+  --alias:@kit.ScreenTimeGuardKit="$HERE/guard-kit-mock.ts" \
+  --outfile="$BUILD/app-log-e2e.cjs" --log-level=warning
+E2E_DIR="$BUILD/e2e-files"
+rm -rf "$E2E_DIR" && mkdir -p "$E2E_DIR"
+for PHASE in main1 ext main2; do
+  node "$BUILD/app-log-e2e.cjs" "$PHASE" "$E2E_DIR"
+done
+
 echo "全部通过(仅宿主机自检,未经 DevEco 编译)"

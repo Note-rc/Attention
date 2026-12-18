@@ -463,6 +463,38 @@
     {
       "name": "settings_dev_lab",
       "value": "打开实验场"
+    },
+    {
+      "name": "settings_log_title",
+      "value": "诊断日志"
+    },
+    {
+      "name": "settings_log_body",
+      "value": "记录会话、系统拦截和后台事件的时间线,用来排查“为什么这时弹了拦截”。日志只留在本机,不包含你写的目标文字。"
+    },
+    {
+      "name": "settings_log_size",
+      "value": "当前日志:%s"
+    },
+    {
+      "name": "settings_log_export",
+      "value": "导出日志"
+    },
+    {
+      "name": "settings_log_clear",
+      "value": "清空日志"
+    },
+    {
+      "name": "settings_log_exported",
+      "value": "日志已导出"
+    },
+    {
+      "name": "settings_log_export_failed",
+      "value": "导出失败"
+    },
+    {
+      "name": "settings_log_cleared",
+      "value": "日志已清空"
     }
   ]
 }

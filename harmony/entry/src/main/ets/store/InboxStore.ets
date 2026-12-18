@@ -1,6 +1,6 @@
 import { fileIo as fs } from '@kit.CoreFileKit'
 import { util } from '@kit.ArkTS'
-import { INBOX_DIR, InboxEntry, inboxFileName, parseInboxEntry, serializeInboxEntry } from '@focusgate/core'
+import { INBOX_DIR, InboxEntry, Logger, NOOP_LOGGER, inboxFileName, logW, parseInboxEntry, serializeInboxEntry } from '@focusgate/core'
 
 /**
  * file: inbox 目录下的文件名
@@ -18,13 +18,16 @@ export interface InboxItem {
 export class InboxStore {
   private readonly dir: string
   private readonly flagPath: string
+  private readonly log: Logger
 
   /**
    * filesDir: 当前进程看到的沙箱 filesDir(扩展与主进程是否同一目录由真机验证)
+   * log: 诊断日志,默认不记录
    */
-  constructor(filesDir: string) {
+  constructor(filesDir: string, log: Logger = NOOP_LOGGER) {
     this.dir = `${filesDir}/${INBOX_DIR}`
     this.flagPath = `${filesDir}/notify.flag`
+    this.log = log
   }
 
   /**
@@ -91,6 +94,8 @@ export class InboxStore {
         entry = undefined
       }
       if (entry === undefined) {
+        // 事件丢了会让会话少一次打断,必须留下痕迹
+        logW(this.log, 'inbox', `事件文件损坏,已删除 file=${name}`)
         this.remove(name)
       } else {
         items.push({ file: name, entry: entry })

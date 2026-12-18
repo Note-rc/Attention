@@ -463,6 +463,38 @@
     {
       "name": "settings_dev_lab",
       "value": "Open lab"
+    },
+    {
+      "name": "settings_log_title",
+      "value": "Diagnostic log"
+    },
+    {
+      "name": "settings_log_body",
+      "value": "A timeline of sessions, system interruptions and background events, for troubleshooting why a block appeared. It stays on this device and never contains the goal text you write."
+    },
+    {
+      "name": "settings_log_size",
+      "value": "Current log: %s"
+    },
+    {
+      "name": "settings_log_export",
+      "value": "Export log"
+    },
+    {
+      "name": "settings_log_clear",
+      "value": "Clear log"
+    },
+    {
+      "name": "settings_log_exported",
+      "value": "Log exported"
+    },
+    {
+      "name": "settings_log_export_failed",
+      "value": "Export failed"
+    },
+    {
+      "name": "settings_log_cleared",
+      "value": "Log cleared"
     }
   ]
 }
