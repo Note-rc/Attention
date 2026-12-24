@@ -484,9 +484,10 @@ class Engine(
                     w.sessions.add(e.session)
                     w.dirty = true
                     w.after += { platform.cancelCheckIn(rule.id) }
-                    // 用户在界面里主动结束(回答完成/放弃、主动结束)时,按需回桌面或重新显示守门页
+                    // 用户在界面里主动结束(回答完成/放弃、主动结束)时,按需回桌面或重新显示守门页;
+                    // 连续“还没”达到强制结束次数时直接回桌面
                     if (event is AnswerEvent || event is FinishEvent) {
-                        val home = w.goHomeOnEnd
+                        val home = w.goHomeOnEnd || (event is AnswerEvent && event.answer == CheckInAnswer.NOT_YET)
                         w.after += {
                             val pkg = foregroundPackageOf(w.rules, rule)
                             if (home) platform.goHome() else if (pkg != null) platform.launchGate(rule.id, pkg, true)

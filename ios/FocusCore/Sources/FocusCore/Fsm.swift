@@ -182,6 +182,11 @@ public func step(
         for rec in updated.checkIns.reversed() {
             if rec.answer == .notYet { streak += 1 } else { break }
         }
+        if streak >= FocusConstants.forceEndNotDoneCount {
+            let ended = finishSession(updated, status: .ended, endedAt: at, at: at, ctx: ctx)
+            rt.session = nil
+            return FsmResult(runtime: rt, effects: effects + [.sessionEnded(session: ended)])
+        }
         var interval = updated.checkInIntervalMin
         var out = effects
         if streak >= rule.maxNotDoneCount {

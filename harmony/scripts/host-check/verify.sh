@@ -11,10 +11,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HARMONY="$(cd "$HERE/../.." && pwd)"
 REPO="$(cd "$HARMONY/.." && pwd)"
 BIN="$REPO/extension/node_modules/.bin"
+ESBUILD="$BIN/esbuild"
+if [ ! -x "$ESBUILD" ] && [ -x "$REPO/extension/node_modules/.pnpm/node_modules/.bin/esbuild" ]; then
+  ESBUILD="$REPO/extension/node_modules/.pnpm/node_modules/.bin/esbuild"
+fi
 BUILD="$HARMONY/.host-check-build"
 
-if [ ! -x "$BIN/tsc" ] || [ ! -x "$BIN/esbuild" ]; then
-  echo "缺少 tsc / esbuild,请先在 extension/ 下执行 npm ci" >&2
+if [ ! -x "$BIN/tsc" ] || [ ! -x "$ESBUILD" ]; then
+  echo "缺少 tsc / esbuild,请先在 extension/ 下执行 pnpm install / npm ci" >&2
   exit 2
 fi
 
@@ -62,7 +66,7 @@ cat > "$CORE/tsconfig.json" <<JSON
 JSON
 (cd "$CORE" && "$BIN/tsc" -p tsconfig.json) || { echo "core tsc 失败" >&2; exit 1; }
 echo "core tsc strict OK"
-"$BIN/esbuild" "$CORE/run.ts" --bundle --platform=node --format=cjs \
+"$ESBUILD" "$CORE/run.ts" --bundle --platform=node --format=cjs \
   --alias:@ohos/hypium="$CORE/hypium-shim.ts" --outfile="$CORE/out.cjs" --log-level=warning
 node "$CORE/out.cjs"
 
@@ -90,7 +94,7 @@ JSON
 done
 
 # 使用真实 guard 绑定 + 可记录操作的 Kit mock,防止把 set([]) 当成解除限制。
-"$BIN/esbuild" "$HERE/guard-binding.test.ts" --bundle --platform=node --format=cjs \
+"$ESBUILD" "$HERE/guard-binding.test.ts" --bundle --platform=node --format=cjs \
   --alias:@focusgate/core="$BUILD/entry-guard/core/Index.ts" \
   --alias:@kit.ScreenTimeGuardKit="$HERE/guard-kit-mock.ts" \
   --outfile="$BUILD/guard-binding.cjs" --log-level=warning
@@ -98,7 +102,7 @@ node "$BUILD/guard-binding.cjs"
 
 # 诊断日志端到端:真实 AppController / AppLog / 守护扩展,系统 Kit 换成 kit-stubs(fileIo 映射到真实文件)。
 # 分三个独立进程复现"主进程建会话 → 扩展进程回调 → 主进程重启结算",检查合并日志的内容、顺序与脱敏。
-"$BIN/esbuild" "$HERE/app-log-e2e.test.ts" --bundle --platform=node --format=cjs \
+"$ESBUILD" "$HERE/app-log-e2e.test.ts" --bundle --platform=node --format=cjs \
   --tsconfig="$BUILD/entry-guard/tsconfig.json" \
   --alias:@kit.AbilityKit="$HERE/kit-stubs.ts" \
   --alias:@kit.ArkTS="$HERE/kit-stubs.ts" \

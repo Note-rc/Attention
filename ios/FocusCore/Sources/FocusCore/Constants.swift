@@ -8,9 +8,10 @@ public enum FocusConstants {
     public static let dayMs: Int64 = 86_400_000
 
     public static let goalMinLength = 2
-    public static let checkInOptionsMin = [5, 10, 15, 30]
+    public static let checkInOptionsMin = [5, 10, 15]
     public static let checkInRepromptMs: Int64 = 120_000
     public static let escalateMinIntervalMin = 1
+    public static let forceEndNotDoneCount = 10
 
     /// 创建带默认值的新规则
     /// id: 规则 ID

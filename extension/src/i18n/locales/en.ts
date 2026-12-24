@@ -133,7 +133,7 @@ export const en: Record<MsgKey, string> = {
   'editor.ownedBy': 'Already in rule "{rule}"',
   'editor.intervalCap': 'Max look-back interval (you can only pick options up to this)',
   'editor.escalateAfter': 'Suggest setting it down after this many "Not yet" answers in a row',
-  'editor.escalateHint': "Then you'll be advised to leave, and the look-back interval is halved.",
+  'editor.escalateHint': "Then you'll be advised to leave and the look-back interval is halved; {max} \"Not yet\" answers in a row end the session automatically.",
   'editor.keepSession': 'Keep the session after closing the page',
   'editor.endNow': 'End immediately',
   'editor.keepHint':
@@ -205,7 +205,7 @@ export const en: Record<MsgKey, string> = {
   'overlay.giveUp': 'Set it down',
   'overlay.leaveTitle': 'Leave for now?',
   'overlay.leaveTip':
-    "You've answered \"Not yet\" {n} times in a row. Attention is limited, so consider setting it down and coming back later; if you stay, we'll check back more often.",
+    "You've answered \"Not yet\" {n} times in a row. Attention is limited, so consider setting it down and coming back later; if you stay, we'll check back more often and end the session at {max}.",
   'overlay.leave': 'End & leave',
   'overlay.stay': 'Stay',
   'notify.title': '{rule}: is your goal done?',

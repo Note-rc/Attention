@@ -177,18 +177,23 @@ fun step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx: FsmContext
                     FsmResult(rt.copy(session = null), effects + SessionEndedEffect(ended))
                 } else {
                     val streak = checkIns.takeLastWhile { it.answer == CheckInAnswer.NOT_YET }.size
-                    var interval = s.checkInIntervalMin
-                    val out = effects.toMutableList()
-                    if (streak >= rule.maxNotDoneCount) {
-                        out += SuggestLeaveEffect
-                        interval = maxOf(ESCALATE_MIN_INTERVAL_MIN, interval / 2)
+                    if (streak >= FORCE_END_NOT_DONE_COUNT) {
+                        val ended = finish(base, SessionStatus.ENDED, at, at, ctx)
+                        FsmResult(rt.copy(session = null), effects + SessionEndedEffect(ended))
+                    } else {
+                        var interval = s.checkInIntervalMin
+                        val out = effects.toMutableList()
+                        if (streak >= rule.maxNotDoneCount) {
+                            out += SuggestLeaveEffect
+                            interval = maxOf(ESCALATE_MIN_INTERVAL_MIN, interval / 2)
+                        }
+                        val next = touch(
+                            base.copy(checkInIntervalMin = interval, nextCheckInAt = at + interval * MINUTE_MS),
+                            at,
+                            ctx,
+                        )
+                        FsmResult(rt.copy(session = next), out)
                     }
-                    val next = touch(
-                        base.copy(checkInIntervalMin = interval, nextCheckInAt = at + interval * MINUTE_MS),
-                        at,
-                        ctx,
-                    )
-                    FsmResult(rt.copy(session = next), out)
                 }
             }
         }

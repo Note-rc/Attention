@@ -111,7 +111,7 @@
     <string name="editor_more">More settings</string>
     <string name="editor_interval_cap">Max look-back interval (you can only pick options up to this when opening)</string>
     <string name="editor_escalate_after">Suggest setting it down after this many “Not yet” answers in a row</string>
-    <string name="editor_escalate_hint">Then it suggests you leave and halves the look-back interval.</string>
+    <string name="editor_escalate_hint">Then it suggests you leave and halves the look-back interval; %1$d “Not yet” answers in a row end the session automatically.</string>
     <string name="editor_keep_session">Leaving and returning</string>
     <string name="editor_grace">Switching to another app pauses check-ins; return to continue the same goal and remaining countdown. If you go back to the home screen, or the screen turns off or locks, and you do not return within %1$d minutes, the session ends.</string>
     <string name="editor_need_app">Choose at least one app</string>
@@ -163,13 +163,14 @@
     <string name="perm_open_app_info_page">Open app info page</string>
     <string name="overlay_title">Is your goal done?</string>
     <string name="overlay_tip_streak">Not done %1$d times in a row. %2$d more and we will suggest setting it down.</string>
+    <string name="overlay_tip_force_end">Not done %1$d times in a row. %2$d more and the session will end automatically.</string>
     <string name="overlay_done">Done</string>
     <string name="overlay_not_yet">Not yet</string>
     <string name="overlay_give_up">Set it down</string>
     <string name="overlay_guard_tip">Pause here before continuing.</string>
     <string name="overlay_guard_open">Open options</string>
     <string name="overlay_leave_title">Leave for now?</string>
-    <string name="overlay_leave_tip">Not done %1$d times in a row. Attention is limited, so consider setting it down and coming back later; if you stay, we will check back more often.</string>
+    <string name="overlay_leave_tip">Not done %1$d times in a row. Attention is limited, so consider setting it down and coming back later; if you stay, we will check back more often and end the session at %2$d.</string>
     <string name="overlay_leave">End and leave</string>
     <string name="overlay_stay">Keep going</string>
     <string name="tab_rules">Rules</string>

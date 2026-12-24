@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser'
 import { defineContentScript } from 'wxt/utils/define-content-script'
 import type { ContentScriptContext } from 'wxt/utils/content-script-context'
+import { FORCE_END_NOT_DONE_COUNT } from '@/core/constants'
 import { send, type PageState } from '@/engine/messages'
 import { localeReady, t } from '@/i18n'
 
@@ -188,7 +189,7 @@ function install(ctx: ContentScriptContext) {
       els.title.textContent = t(suggestLeave ? 'overlay.leaveTitle' : 'overlay.title')
       els.goal.textContent = s.goalText
       els.tip.style.display = suggestLeave ? 'block' : 'none'
-      els.tip.textContent = t('overlay.leaveTip', { n: s.notYetStreak })
+      els.tip.textContent = t('overlay.leaveTip', { n: s.notYetStreak, max: FORCE_END_NOT_DONE_COUNT })
       els.doneBtn.style.display = suggestLeave ? 'none' : ''
       els.notYetBtn.style.display = suggestLeave ? 'none' : ''
       els.abandonBtn.style.display = suggestLeave ? 'none' : ''

@@ -1,4 +1,4 @@
-import { CheckInAnswer, CheckInRecord, FsmEffect, GuardRule, Session } from '@focusgate/core'
+import { CheckInAnswer, CheckInRecord, FORCE_END_NOT_DONE_COUNT, FsmEffect, GuardRule, Session } from '@focusgate/core'
 import { AppController, CommandResult } from '../../app/AppController'
 import { COLOR_DANGER, COLOR_MUTED, PageHeader, errorRes, hostContextOf } from './Common'
 
@@ -103,7 +103,11 @@ export struct CheckInView {
           if (this.prompting) {
             Text($r('app.string.checkin_goal', this.goalText)).fontSize(18).fontWeight(FontWeight.Medium)
             if (this.streak > 0) {
-              Text($r('app.string.checkin_tip_streak', this.streak, Math.max(0, this.maxNotDone - this.streak)))
+              Text(
+                this.streak < this.maxNotDone
+                  ? $r('app.string.checkin_tip_streak', this.streak, this.maxNotDone - this.streak)
+                  : $r('app.string.checkin_tip_force_end', this.streak, Math.max(1, FORCE_END_NOT_DONE_COUNT - this.streak)),
+              )
                 .fontSize(13)
                 .fontColor(COLOR_MUTED)
             }

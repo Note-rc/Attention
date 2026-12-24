@@ -26,6 +26,7 @@ import app.focusgate.Graph
 import app.focusgate.log.w
 import app.focusgate.Str
 import app.focusgate.core.CheckInAnswer
+import app.focusgate.core.FORCE_END_NOT_DONE_COUNT
 import app.focusgate.core.FinishAnswer
 import app.focusgate.engine.Badge
 import app.focusgate.engine.BadgeKind
@@ -435,7 +436,11 @@ class OverlayController(
     private fun buildPromptCard(prompt: Prompt): View = card(
         title = Str.get(R.string.overlay_title),
         goal = prompt.goalText,
-        tip = if (prompt.notYetStreak > 0) Str.get(R.string.overlay_tip_streak, prompt.notYetStreak, maxOf(0, prompt.maxNotDoneCount - prompt.notYetStreak)) else null,
+        tip = when {
+            prompt.notYetStreak <= 0 -> null
+            prompt.notYetStreak < prompt.maxNotDoneCount -> Str.get(R.string.overlay_tip_streak, prompt.notYetStreak, prompt.maxNotDoneCount - prompt.notYetStreak)
+            else -> Str.get(R.string.overlay_tip_force_end, prompt.notYetStreak, maxOf(1, FORCE_END_NOT_DONE_COUNT - prompt.notYetStreak))
+        },
         buttons = listOf(
             Btn(Str.get(R.string.overlay_done), true) { answer(prompt.ruleId, CheckInAnswer.DONE, prompt) },
             Btn(Str.get(R.string.overlay_not_yet), false) { answer(prompt.ruleId, CheckInAnswer.NOT_YET, prompt) },
@@ -446,7 +451,7 @@ class OverlayController(
     private fun buildSuggestCard(badge: Badge): View = card(
         title = Str.get(R.string.overlay_leave_title),
         goal = badge.goalText,
-        tip = Str.get(R.string.overlay_leave_tip, suggestStreak),
+        tip = Str.get(R.string.overlay_leave_tip, suggestStreak, FORCE_END_NOT_DONE_COUNT),
         buttons = listOf(
             Btn(Str.get(R.string.overlay_leave), true) {
                 scope.launch { engine.finish(badge.ruleId, FinishAnswer.GIVE_UP, leave = true) }

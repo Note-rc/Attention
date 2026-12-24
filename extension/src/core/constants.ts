@@ -7,9 +7,10 @@ export const MINUTE_MS = 60_000
 export const DAY_MS = 86_400_000
 
 export const GOAL_MIN_LENGTH = 2
-export const CHECKIN_OPTIONS_MIN = [5, 10, 15, 30]
+export const CHECKIN_OPTIONS_MIN = [5, 10, 15]
 export const CHECKIN_REPROMPT_MS = 120_000
 export const ESCALATE_MIN_INTERVAL_MIN = 1
+export const FORCE_END_NOT_DONE_COUNT = 10
 
 /**
  * 创建带默认值的新规则

@@ -350,6 +350,31 @@ describe('engine', () => {
       expect(await env.engine.answer('r1', 'notYet')).toMatchObject({ ok: true, suggestLeave: true })
     })
 
+    it('连续 10 次“还没”强制结束会话并把标签页送回守门页', async () => {
+      ytTab()
+      await env.engine.startGoal('r1', '看完那个教程', 10)
+      for (let i = 1; i <= 9; i++) {
+        const next = (await env.engine.snapshot()).runtime.r1.session?.nextCheckInAt as number
+        env.clock.t = next
+        await env.engine.tick()
+        const res = await env.engine.answer('r1', 'notYet')
+        expect(res).toMatchObject({ ok: true, suggestLeave: i >= 2 })
+      }
+      const tenthAt = (await env.engine.snapshot()).runtime.r1.session?.nextCheckInAt as number
+      env.clock.t = tenthAt
+      await env.engine.tick()
+      env.platform.navigations = []
+      expect(await env.engine.answer('r1', 'notYet')).toMatchObject({ ok: true, suggestLeave: false })
+
+      const snap = await env.engine.snapshot()
+      expect(snap.runtime.r1).toBeUndefined()
+      expect(snap.sessions).toHaveLength(1)
+      expect(snap.sessions[0]).toMatchObject({ status: 'ended', goalText: '看完那个教程', endedAt: tenthAt })
+      expect(env.platform.navigations).toEqual([
+        { tabId: 1, url: `${EXT}gate.html?rule=r1&ended=ended&url=https://www.youtube.com/watch?v=abc&t=1` },
+      ])
+    })
+
     it('没有询问时回答会被拒绝;可以不等询问主动结束', async () => {
       await env.engine.startGoal('r1', '看完那个教程', 10)
       expect(await env.engine.answer('r1', 'done')).toMatchObject({ ok: false, error: 'no_prompt' })

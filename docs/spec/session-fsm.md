@@ -22,8 +22,8 @@ stateDiagram-v2
     Idle --> Gate: open
     Gate --> GoalSession: startGoal
     GoalSession --> CheckIn: 询问时刻到达
-    CheckIn --> Ended: done 或 giveUp
-    CheckIn --> GoalSession: notYet
+    CheckIn --> Ended: done、giveUp 或连续 10 次 notYet
+    CheckIn --> GoalSession: notYet(< 10 次)
     GoalSession --> Ended: finish
     GoalSession --> Ended: 离开超过宽限期
     Ended --> Idle
@@ -99,8 +99,10 @@ stateDiagram-v2
 
 - `done` 和 `giveUp`:`status=ended`,`endedAt=at`,效果 `sessionEnded`(两种回答记在 `checkIns` 里,会话状态不区分)
 - `notYet`:统计 `checkIns` 末尾连续的 `notYet` 个数 `n`(含本次):
-  - `n >= rule.maxNotDoneCount`:效果 `suggestLeave`,并把会话的 `checkInIntervalMin` 缩短为 `max(1, floor(当前间隔 / 2))`
-  - 然后 `nextCheckInAt = at + 当前间隔 * 60000`
+  - `n >= FORCE_END_NOT_DONE_COUNT`(10):强制结束会话,`status=ended`,`endedAt=at`,清除运行态里的 `session`,效果 `sessionEnded`(不再产生 `suggestLeave`)
+  - 否则(`n < 10`):
+    - 若 `n >= rule.maxNotDoneCount`:效果 `suggestLeave`,并把会话的 `checkInIntervalMin` 缩短为 `max(1, floor(当前间隔 / 2))`
+    - 然后 `nextCheckInAt = at + 当前间隔 * 60000`
 
 **finish**:先 settle。没有进行中的会话 → `no_goal_session`。否则不追加 `checkIns`(它不是对询问的回答),清除 `awaitingAnswerSince`,`status=ended`(`done` 和 `giveUp` 相同),`endedAt=at`,效果 `sessionEnded`。
 

@@ -284,7 +284,7 @@ export struct RuleEditor {
     NumberStepper({
       value: this.intervalMin,
       min: 5,
-      max: 120,
+      max: 15,
       step: 5,
       unit: 'min',
       onChange: (value: number) => {

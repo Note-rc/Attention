@@ -341,6 +341,10 @@
       "value": "Not done %d times in a row. %d more and we will suggest setting it down."
     },
     {
+      "name": "checkin_tip_force_end",
+      "value": "Not done %d times in a row. %d more and the session will end automatically."
+    },
+    {
       "name": "checkin_done",
       "value": "Done"
     },
@@ -358,7 +362,7 @@
     },
     {
       "name": "checkin_leave_body",
-      "value": "Not done several times in a row. Attention is limited, so consider setting it down and coming back later; if you stay, we will check back more often."
+      "value": "Not done several times in a row. Attention is limited, so consider setting it down and coming back later; if you stay, we will check back more often and end the session at 10."
     },
     {
       "name": "checkin_leave",

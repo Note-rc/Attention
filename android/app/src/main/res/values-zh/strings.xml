@@ -111,7 +111,7 @@
     <string name="editor_more">更多设置</string>
     <string name="editor_interval_cap">回头看的间隔上限(打开时只能选不超过它的档位)</string>
     <string name="editor_escalate_after">连续回答“还没”几次后,建议先放下</string>
-    <string name="editor_escalate_hint">到那时会建议你先离开,并把回头看的间隔缩短一半。</string>
+    <string name="editor_escalate_hint">到那时会建议你先离开,并把回头看的间隔缩短一半;连续 %1$d 次“还没”会自动结束本次会话。</string>
     <string name="editor_keep_session">离开与返回</string>
     <string name="editor_grace">切到别的应用时暂停询问计时,回来后继续原来的目标和剩余倒计时;回到桌面或熄屏、锁屏超过 %1$d 分钟没回来,这次会话就结束了。</string>
     <string name="editor_need_app">至少选择一个应用</string>
@@ -163,13 +163,14 @@
     <string name="perm_open_app_info_page">打开应用信息页</string>
     <string name="overlay_title">目标完成了吗?</string>
     <string name="overlay_tip_streak">已经连续 %1$d 次还没做完,再有 %2$d 次会建议你先放下。</string>
+    <string name="overlay_tip_force_end">已经连续 %1$d 次还没做完,再有 %2$d 次会自动结束本次会话。</string>
     <string name="overlay_done">完成了</string>
     <string name="overlay_not_yet">还没</string>
     <string name="overlay_give_up">先放下</string>
     <string name="overlay_guard_tip">先停一下,再决定接下来怎么用。</string>
     <string name="overlay_guard_open">查看选项</string>
     <string name="overlay_leave_title">要不要先离开?</string>
-    <string name="overlay_leave_tip">已经连续 %1$d 次还没做完。注意力有限,不如先放下,换个时间再来;留下的话,会更频繁地提醒你回头看看。</string>
+    <string name="overlay_leave_tip">已经连续 %1$d 次还没做完。注意力有限,不如先放下,换个时间再来;留下的话会更频繁地提醒你,连续 %2$d 次将自动结束。</string>
     <string name="overlay_leave">结束并离开</string>
     <string name="overlay_stay">继续</string>
     <string name="tab_rules">规则</string>

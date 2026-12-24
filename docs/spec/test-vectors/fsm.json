@@ -139,6 +139,78 @@
       ]
     },
     {
+      "name": "goal_not_yet_force_end: 连续 10 次还没完成强制结束会话",
+      "rule": { "maxNotDoneCount": 3, "checkInIntervalMin": 15 },
+      "steps": [
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "查一份接口文档", "intervalMin": 10 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "tick", "at": 600000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 600000, "answer": "notYet" }, "expect": { "effects": [], "runtime": { "session": { "checkInIntervalMin": 10, "nextCheckInAt": 1200000 } } } },
+        { "event": { "type": "tick", "at": 1200000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 1200000, "answer": "notYet" }, "expect": { "effects": [], "runtime": { "session": { "checkInIntervalMin": 10, "nextCheckInAt": 1800000 } } } },
+        { "event": { "type": "tick", "at": 1800000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 1800000, "answer": "notYet" }, "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 5, "nextCheckInAt": 2100000 } } } },
+        { "event": { "type": "tick", "at": 2100000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 2100000, "answer": "notYet" }, "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 2, "nextCheckInAt": 2220000 } } } },
+        { "event": { "type": "tick", "at": 2220000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 2220000, "answer": "notYet" }, "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 1, "nextCheckInAt": 2280000 } } } },
+        { "event": { "type": "tick", "at": 2280000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 2280000, "answer": "notYet" }, "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 1, "nextCheckInAt": 2340000 } } } },
+        { "event": { "type": "tick", "at": 2340000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 2340000, "answer": "notYet" }, "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 1, "nextCheckInAt": 2400000 } } } },
+        { "event": { "type": "tick", "at": 2400000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 2400000, "answer": "notYet" }, "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 1, "nextCheckInAt": 2460000 } } } },
+        { "event": { "type": "tick", "at": 2460000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 2460000, "answer": "notYet" }, "expect": { "effects": [{ "type": "suggestLeave" }], "runtime": { "session": { "checkInIntervalMin": 1, "nextCheckInAt": 2520000 } } } },
+        { "event": { "type": "tick", "at": 2520000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        {
+          "event": { "type": "answer", "at": 2520000, "answer": "notYet" },
+          "expect": {
+            "effects": [{ "type": "sessionEnded", "session": { "id": "s1", "status": "ended", "endedAt": 2520000 } }],
+            "runtime": { "session": null },
+            "nextWakeAt": null
+          }
+        },
+        {
+          "event": { "type": "open", "at": 2521000 },
+          "expect": { "effects": [{ "type": "gate" }] }
+        }
+      ]
+    },
+    {
+      "name": "goal_not_yet_force_end_above_max_not_done: maxNotDoneCount 大于 10 时,第 10 次还没完成仍强制结束",
+      "rule": { "maxNotDoneCount": 12, "checkInIntervalMin": 5 },
+      "steps": [
+        { "event": { "type": "startGoal", "at": 0, "sessionId": "s1", "goalText": "查报错日志", "intervalMin": 5 }, "expect": { "effects": [{ "type": "allow" }] } },
+        { "event": { "type": "tick", "at": 300000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 300000, "answer": "notYet" }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 600000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 600000, "answer": "notYet" }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 900000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 900000, "answer": "notYet" }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 1200000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 1200000, "answer": "notYet" }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 1500000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 1500000, "answer": "notYet" }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 1800000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 1800000, "answer": "notYet" }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 2100000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 2100000, "answer": "notYet" }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 2400000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 2400000, "answer": "notYet" }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 2700000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        { "event": { "type": "answer", "at": 2700000, "answer": "notYet" }, "expect": { "effects": [] } },
+        { "event": { "type": "tick", "at": 3000000 }, "expect": { "effects": [{ "type": "promptCheckIn" }] } },
+        {
+          "event": { "type": "answer", "at": 3000000, "answer": "notYet" },
+          "expect": {
+            "effects": [{ "type": "sessionEnded", "session": { "id": "s1", "status": "ended", "endedAt": 3000000 } }],
+            "runtime": { "session": null },
+            "nextWakeAt": null
+          }
+        }
+      ]
+    },
+    {
       "name": "goal_validation: 目标文本长度(按码点)与间隔档位校验",
       "rule": { "checkInIntervalMin": 15 },
       "steps": [

@@ -2,6 +2,7 @@ import {
   CHECKIN_OPTIONS_MIN,
   CHECKIN_REPROMPT_MS,
   ESCALATE_MIN_INTERVAL_MIN,
+  FORCE_END_NOT_DONE_COUNT,
   GOAL_MIN_LENGTH,
   MINUTE_MS,
   SCHEMA_VERSION,
@@ -240,6 +241,11 @@ export function step(runtime: RuleRuntime, rule: GuardRule, event: FsmEvent, ctx
     let streak = 0
     for (let i = next.checkIns.length - 1; i >= 0 && next.checkIns[i].answer === 'notYet'; i--) {
       streak++
+    }
+    if (streak >= FORCE_END_NOT_DONE_COUNT) {
+      rt.session = undefined
+      effects.push({ type: 'sessionEnded', session: finishSession(next, 'ended', at, at, ctx) })
+      return { runtime: rt, effects }
     }
     let interval = next.checkInIntervalMin
     if (streak >= rule.maxNotDoneCount) {

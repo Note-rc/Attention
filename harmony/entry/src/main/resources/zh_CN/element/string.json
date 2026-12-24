@@ -341,6 +341,10 @@
       "value": "连续 %d 次没完成,再 %d 次会建议你放下。"
     },
     {
+      "name": "checkin_tip_force_end",
+      "value": "连续 %d 次没完成,再 %d 次会自动结束本次会话。"
+    },
+    {
       "name": "checkin_done",
       "value": "已完成"
     },
@@ -358,7 +362,7 @@
     },
     {
       "name": "checkin_leave_body",
-      "value": "连续多次没完成。注意力有限,不妨先放下,晚点再来;留下的话会更频繁地回看。"
+      "value": "连续多次没完成。注意力有限,不妨先放下,晚点再来;留下的话会更频繁地回看,连续 10 次将自动结束。"
     },
     {
       "name": "checkin_leave",

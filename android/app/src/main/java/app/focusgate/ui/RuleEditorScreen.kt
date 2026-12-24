@@ -43,6 +43,7 @@ import app.focusgate.R
 import app.focusgate.Str
 import app.focusgate.core.AWAY_CLOSE_GRACE_MIN
 import app.focusgate.core.CHECKIN_OPTIONS_MIN
+import app.focusgate.core.FORCE_END_NOT_DONE_COUNT
 import app.focusgate.core.FocusJson
 import app.focusgate.core.GuardRule
 import app.focusgate.core.GuardTarget
@@ -208,7 +209,7 @@ fun RuleEditorScreen(initial: GuardRule?, state: AppState, onClose: () -> Unit, 
                         { Str.get(R.string.fmt_times, it) },
                         { draft = draft.copy(maxNotDoneCount = it) },
                     )
-                    Text(stringResource(R.string.editor_escalate_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.editor_escalate_hint, FORCE_END_NOT_DONE_COUNT), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

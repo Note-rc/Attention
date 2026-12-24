@@ -107,7 +107,7 @@ interface Session extends SyncMeta {
 状态含义:
 
 - `active`:进行中
-- `ended`:已结束:离开超过宽限期(Android 为收起超过 3 分钟),或回答“完成了”或“放弃”,或主动结束,或规则被停用、删除而中止。系统不区分“完成”和“放弃”,因为那是用户自己说的,无法验证
+- `ended`:已结束:离开超过宽限期(Android 为收起超过 3 分钟),或回答“完成了”或“放弃”,或主动结束,或连续达到强制结束次数(`FORCE_END_NOT_DONE_COUNT`,10 次)“还没完成”,或规则被停用、删除而中止。系统不区分“完成”和“放弃”,因为那是用户自己说的,无法验证
 
 旧版本的 `completed` 和 `abandoned` 统一当作 `ended`:读取本地数据和导入文件时转换。
 
@@ -140,9 +140,10 @@ interface Settings extends SyncMeta {
 ## 常量
 
 - `GOAL_MIN_LENGTH` = 2:目标文本去掉首尾空白后的最小长度,按 Unicode 码点计数
-- `CHECKIN_OPTIONS_MIN` = [5, 10, 15, 30]:询问间隔的候选档位(分钟)
+- `CHECKIN_OPTIONS_MIN` = [5, 10, 15]:询问间隔的候选档位(分钟)
 - `CHECKIN_REPROMPT_MS` = 120000:弹出询问后无回答,多久再次提醒
 - `ESCALATE_MIN_INTERVAL_MIN` = 1:升级提醒时询问间隔缩短的下限(分钟)
+- `FORCE_END_NOT_DONE_COUNT` = 10:连续回答“还没完成”达到多少次后强制结束本次会话
 
 新规则默认值:`checkInIntervalMin=15`、`graceLeaveSec=600`、`maxNotDoneCount=3`、`enabled=true`。
 

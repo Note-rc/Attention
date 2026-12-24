@@ -675,6 +675,30 @@ class EngineTest {
     }
 
     @Test
+    fun 连续10次还没完成强制结束并回桌面() = runBlocking {
+        addRule { it.copy(maxNotDoneCount = 2) }
+        engine.onForeground(APP)
+        engine.startGoal("r1", "写完周报初稿", 10)
+        for (i in 1..9) {
+            val next = state().runtime["r1"]!!.session!!.nextCheckInAt
+            clock.current = next
+            engine.tick()
+            assertEquals(CmdResult.Ok(suggestLeave = i >= 2), engine.answer("r1", CheckInAnswer.NOT_YET))
+        }
+        val tenthAt = state().runtime["r1"]!!.session!!.nextCheckInAt
+        clock.current = tenthAt
+        engine.tick()
+        platform.clear()
+        assertEquals(CmdResult.Ok(suggestLeave = false), engine.answer("r1", CheckInAnswer.NOT_YET))
+
+        assertNull(state().runtime["r1"]?.session)
+        assertEquals(SessionStatus.ENDED, state().sessions.single().status)
+        assertEquals(tenthAt, state().sessions.single().endedAt)
+        assertTrue(platform.calls.contains("home"))
+        assertEquals(0, platform.count("gate"))
+    }
+
+    @Test
     fun 修改规则立即生效() = runBlocking {
         addRule()
         val edited = engine.saveRule(draft { it.copy(maxNotDoneCount = 5, checkInIntervalMin = 10) }) as SaveRuleResult.Ok

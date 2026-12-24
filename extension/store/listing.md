@@ -28,7 +28,7 @@ Attention is scarce. Before sites that pull you in, write what you’re here to 
 ```
 Attention helps you spend attention on purpose.
 
-Before opening sites you choose (YouTube, social feeds, news, etc.), you pause for a moment and write what you’re here to do. While you’re on the page, a small countdown shows when the next check-in is due; while you’re away, it pauses. When it’s time, a quick “Done yet?” keeps you honest—and if you keep answering “not yet”, it gently suggests stepping away. Nothing is ever locked.
+Before opening sites you choose (YouTube, social feeds, news, etc.), you pause for a moment and write what you’re here to do. While you’re on the page, a small countdown shows when the next check-in is due; while you’re away, it pauses. When it’s time, a quick “Done yet?” keeps you honest—if you keep answering “not yet”, it gently suggests stepping away and ends the session after 10 in a row. Nothing is ever locked.
 
 Features
 • Gate before selected sites: write a goal and pick a check-in interval
@@ -46,7 +46,7 @@ Rules, goals, and history stay on this device only. No account. No analytics bac
 ```
 「注意力」帮你把注意力花在有意的地方。
 
-打开你自己选中的网站（视频、社交、资讯等）之前，先停一下，写下这次要做什么。停留期间页面角落有个小倒计时，提示下一次回头看；离开页面时计时暂停。到点会轻轻问一句“做完了吗”，连续回答“还没”时建议你先离开。不会锁定任何内容。
+打开你自己选中的网站（视频、社交、资讯等）之前，先停一下，写下这次要做什么。停留期间页面角落有个小倒计时，提示下一次回头看；离开页面时计时暂停。到点会轻轻问一句“做完了吗”，连续回答“还没”时建议你先离开，连续 10 次会自动结束本次会话。不会锁定任何内容。
 
 功能
 • 打开前守门：写下目标，选择回头看的间隔

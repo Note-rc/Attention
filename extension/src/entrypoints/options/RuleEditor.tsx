@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CHECKIN_OPTIONS_MIN } from '@/core/constants'
+import { CHECKIN_OPTIONS_MIN, FORCE_END_NOT_DONE_COUNT } from '@/core/constants'
 import type { GuardRule, GuardTarget } from '@/core/types'
 import { findTargetOwner, normalizeWebInput, targetKey } from '@/core/webTarget'
 import { send } from '@/engine/messages'
@@ -221,7 +221,7 @@ export default function RuleEditor({ initial, isNew, preAdded, state, onClose, o
                 </option>
               ))}
             </select>
-            <span className="hint">{t('editor.escalateHint')}</span>
+            <span className="hint">{t('editor.escalateHint', { max: FORCE_END_NOT_DONE_COUNT })}</span>
           </label>
         </div>
 
